@@ -266,7 +266,13 @@ class SupervisorInProcess(unittest.TestCase):
         c.settimeout(5)
         c.connect(str(self.sock))
         wire = wire or request()
-        c.sendall(self.ipc.HEADER.pack(len(wire)) + wire)
+        try:
+            c.sendall(self.ipc.HEADER.pack(len(wire)) + wire)
+        except (BrokenPipeError, ConnectionResetError):
+            # The server may close a refused connection before the request is
+            # written (CI run 46197868912, 1/150 locally). That is the outcome
+            # under test, "closed without a reply"; reply() still has to see b''.
+            pass
         return c
 
     @staticmethod
