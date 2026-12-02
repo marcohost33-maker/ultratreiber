@@ -273,7 +273,8 @@ def serve_forever(runtime_dir, *, max_connections=0, receipt_journal=None):
     restart (fail-closed and visible to the process supervisor). Not covered:
     a worker that hangs instead of raising. W31.1: a latched journal (its state
     is unknown or damaged, only a restart helps) ends the run in the same way,
-    logged as UDX_JOURNAL_LATCHED; a journal that is only busy does not.
+    logged as UDX_JOURNAL_LATCHED; a journal that is only busy, or a fault at
+    BEGIN that can heal, does not.
     """
     if not supported() or os.geteuid() == 0:
         raise RuntimeError('Linux unprivileged execution required')

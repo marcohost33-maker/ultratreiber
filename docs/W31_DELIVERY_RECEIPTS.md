@@ -176,8 +176,8 @@ Journaldatei (das Projekt ruft selbst kein `fsync` auf dem Verzeichnis auf). Der
 Antwort vorhersagt, kann das ACK schon vor dem Lesen schicken. Das gehört zur Claim-Grenze oben
 (gleiche UID, fälschbar) und ist nicht behoben.
 
-Belege (Windows 11, CPython 3.14.4, SQLite 3.50.4): 53 Fehlertests und 6 Absturztests (davon 1
-übersprungen); 29 von 29 Mutanten der neuen Wächter getötet (Stand `085be28`);
+Belege (Windows 11, CPython 3.14.4, SQLite 3.50.4): 55 Fehlertests und 6 Absturztests (davon 1
+übersprungen); 31 von 31 Mutanten der neuen Wächter getötet (Stand `b6b4903`);
 `evidence/w31_1_dk_spec.json` mit 44 Fällen. **Offen:** Linux-Lauf (Lane über echte Sockets, Guard-Sweep mit Baseline, `strace`).
 
 ## Belege (lokal, Linux, unprivilegiert)
