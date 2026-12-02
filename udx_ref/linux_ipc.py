@@ -114,6 +114,16 @@ def _denied(request_id, code):
     return {'version': VERSION, 'request_id': request_id, 'status': 'DENIED', 'code': code, 'data': None}
 
 
+def _journal_call(method, *args):
+    """W31.1: a foreseeable storage error (disk full, I/O, corruption) of one journal
+    call is a typed refusal, not a worker fault. Only the error type is logged."""
+    try:
+        return method(*args)
+    except sqlite3.Error as exc:
+        logging.getLogger(__name__).error('UDX_JOURNAL_STORAGE_FAULT: %s', type(exc).__name__)
+        raise ReceiptError('JOURNAL_STORAGE_FAULT') from exc
+
+
 def serve_connection_acked(conn, broker, journal):
     """W31: one request, one response, one versioned ACK, one receipt per connection.
 
@@ -146,7 +156,7 @@ def serve_connection_acked(conn, broker, journal):
             pass
         return None
     try:
-        journal.reserve(peer.subject, rid)
+        _journal_call(journal.reserve, peer.subject, rid)
     except ReceiptError as exc:
         # Replay across a restart, full or unusable journal: refuse before dispatch.
         try:
@@ -156,7 +166,7 @@ def serve_connection_acked(conn, broker, journal):
         return None
     try:
         payload = _encode_response(broker.handle(raw, peer))
-        journal.respond(peer.subject, rid, response_digest(payload))
+        _journal_call(journal.respond, peer.subject, rid, response_digest(payload))
     except (ReceiptError, ValueError):
         return _close_open(journal, peer.subject, rid, 'DISPATCH_FAILED')
     try:
@@ -209,7 +219,7 @@ def _journaled_terminal_state(journal, subject, rid):
 
 def _close_open(journal, subject, rid, reason):
     try:
-        journal.unacknowledged(subject, rid, reason)
+        _journal_call(journal.unacknowledged, subject, rid, reason)
     except ReceiptError:
         return None               # left open: recover() marks it UNCERTAIN at the next start
     return 'UNACKED'
@@ -322,7 +332,12 @@ def serve_forever(runtime_dir, *, max_connections=0, receipt_journal=None):
                 raise RuntimeError('UDX_WORKER_FAULT')
         finally:
             if journal is not None:
-                journal.close()
+                try:
+                    journal.close()
+                except ReceiptError as exc:
+                    # Neither hide the primary error nor leave the socket behind
+                    # (a leftover socket blocks the restart). Rows are committed.
+                    logging.getLogger(__name__).error('UDX_%s', exc.code)
             if own_inode is not None:
                 try:
                     current = path.lstat()

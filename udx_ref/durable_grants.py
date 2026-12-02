@@ -102,7 +102,39 @@ def _rollback_keep_primary(store, primary: BaseException, *, committing: bool = 
             primary.add_note(f'JOURNAL_CLOSE_FAILED: {type(close_error).__name__}')
 
 
+def _is_busy(exc) -> bool:
+    """SQLITE_BUSY / SQLITE_LOCKED, including their extended codes."""
+    return (isinstance(exc, sqlite3.Error)
+            and (getattr(exc, 'sqlite_errorcode', 0) & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED))
+
+
+def _begin_refusal_code(store, primary: BaseException):
+    """Typed code for a BEGIN that SQLite refused (None: not a SQLite error).
+
+    Call after ``_rollback_keep_primary``. A refused BEGIN has changed no row.
+    Only a lock held by somebody else (BUSY/LOCKED, store still healthy) can go
+    away by itself: JOURNAL_BUSY, the next call may try again. Everything else
+    (closed, corrupt or unreadable file, a stray open transaction) latches the
+    store: JOURNAL_STORAGE_FAULT now, JOURNAL_POISONED afterwards. Shared by
+    DurableGrantStore and delivery_receipts.ReceiptJournal.
+    """
+    if not isinstance(primary, sqlite3.Error):
+        return None
+    if _is_busy(primary) and not getattr(store, '_poisoned', False):
+        return 'JOURNAL_BUSY'
+    store._poisoned = True
+    return 'JOURNAL_STORAGE_FAULT'
+
+
+def _valid_stored_clock(value) -> bool:
+    """The stored high-water mark is an exact positive int. A text value raised
+    TypeError, a negative one silently switched the rollback check off."""
+    return type(value) is int and value > 0
+
+
 class DurableGrantStore:
+    _in_tx = False
+
     def __init__(self, db_path: str, *, clock_ns=None):
         self._tx_lock=threading.RLock()
         self.path = _secure_store(db_path)
@@ -129,19 +161,31 @@ class DurableGrantStore:
         with self._tx_lock:
             if getattr(self, '_poisoned', False):
                 raise GrantDenied('JOURNAL_POISONED')
-            self.db.execute('BEGIN IMMEDIATE')
-            committing = False
+            if self._in_tx:
+                # The lock is re-entrant: a callback (clock) of this thread got here.
+                raise GrantDenied('JOURNAL_REENTRANT')
+            stage = 'BEGIN'
             try:
+                self._in_tx = True
+                # Inside the try: an interrupt right after BEGIN must not leave the
+                # transaction (and its write lock) open.
+                self.db.execute('BEGIN IMMEDIATE')
+                stage = 'BODY'
                 yield
-                committing = True
+                stage = 'COMMIT'
                 self.db.execute('COMMIT')
             except BaseException as primary:
                 # R6 B1: the primary error reaches the caller unchanged. SQLite may
                 # already have ended the transaction (trigger RAISE(ROLLBACK), some
                 # I/O and full errors); a blind ROLLBACK then raised "no transaction
                 # is active" and masked the IntegrityError.
-                _rollback_keep_primary(self, primary, committing=committing)
+                _rollback_keep_primary(self, primary, committing=stage == 'COMMIT')
+                code = _begin_refusal_code(self, primary) if stage == 'BEGIN' else None
+                if code is not None:
+                    raise GrantDenied(code) from primary
                 raise
+            finally:
+                self._in_tx = False
     def _clock(self):
         now = self._now()
         # W28 (UDX28-02): the journal stores nanoseconds (and now + 300 s) in a
@@ -149,6 +193,9 @@ class DurableGrantStore:
         if type(now) is not int or not 0 < now <= MAX_CLOCK_NS:
             raise GrantDenied('INVALID_CLOCK')
         last = self.db.execute('SELECT high_ns FROM clock_guard WHERE id=1').fetchone()
+        if last is not None and not _valid_stored_clock(last[0]):
+            self._poisoned = True
+            raise GrantDenied('JOURNAL_INVALID_STORED_CLOCK')
         if last is not None and now < last[0]:
             raise GrantDenied('CLOCK_ROLLBACK')
         self.db.execute('INSERT INTO clock_guard(id,high_ns) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET high_ns=excluded.high_ns',(now,))

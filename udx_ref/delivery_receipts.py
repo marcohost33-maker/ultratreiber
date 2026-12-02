@@ -31,7 +31,8 @@ import uuid
 from contextlib import contextmanager
 
 from .core import Refusal, check_scalars_and_depth, reject_constant, reject_float, reject_int, unique_pairs
-from .durable_grants import GrantDenied, _rollback_keep_primary, _secure_store
+from .durable_grants import (GrantDenied, _begin_refusal_code, _is_busy, _rollback_keep_primary, _secure_store,
+                             _valid_stored_clock)
 
 ACK_VERSION = 'udx-ack/1'
 SCHEMA_VERSION = 1
@@ -151,10 +152,10 @@ def _check_key(subject, request_id):
         raise ReceiptError('BAD_REQUEST_ID')
 
 
-def _is_busy(exc) -> bool:
-    """SQLITE_BUSY / SQLITE_LOCKED, including their extended codes."""
-    return (isinstance(exc, sqlite3.Error)
-            and (getattr(exc, 'sqlite_errorcode', 0) & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED))
+# (name, declared type, NOT NULL, position in the primary key) of schema version 1.
+_RECEIPT_COLUMNS = (('subject', 'TEXT', 1, 1), ('request_id', 'TEXT', 1, 2), ('state', 'TEXT', 1, 0),
+                    ('response_sha256', 'TEXT', 0, 0), ('reason', 'TEXT', 0, 0),
+                    ('created_ns', 'INTEGER', 1, 0), ('updated_ns', 'INTEGER', 1, 0))
 
 
 class ReceiptJournal:
@@ -173,7 +174,15 @@ class ReceiptJournal:
     Limits: ``recover()`` on the owner's own handle is still possible (it is a
     supervisor-start operation, not guarded), and an exclusive journal cannot
     be inspected while it is owned; read it after the supervisor ended.
+
+    SQLite errors, by place (W31.1): a refused BEGIN is typed (JOURNAL_BUSY |
+    JOURNAL_STORAGE_FAULT, see ``_begin_refusal_code``), ``state()`` and
+    ``close()`` are typed too. An error inside a transaction or at COMMIT still
+    reaches the caller as the unchanged ``sqlite3.Error`` (R6 invariant I1), and
+    so does a non-busy error while opening.
     """
+
+    _in_tx = False
 
     def __init__(self, db_path: str, *, clock_ns=None, max_receipts: int = DEFAULT_MAX_RECEIPTS,
                  exclusive_owner: bool = False):
@@ -205,6 +214,7 @@ class ReceiptJournal:
                 raise ReceiptError('FULL_SYNC_REQUIRED')
             states = ','.join("'%s'" % s for s in STATES)
             with self._tx():
+                foreign = self.db.execute("SELECT 1 FROM sqlite_master WHERE name='receipts'").fetchone() is not None
                 self.db.execute('CREATE TABLE IF NOT EXISTS receipt_meta (id INTEGER PRIMARY KEY CHECK(id=1), '
                                 'schema_version INTEGER NOT NULL, ack_version TEXT NOT NULL)')
                 self.db.execute(f'''CREATE TABLE IF NOT EXISTS receipts (
@@ -215,9 +225,14 @@ class ReceiptJournal:
                 self.db.execute('CREATE TABLE IF NOT EXISTS clock_guard (id INTEGER PRIMARY KEY CHECK(id=1), '
                                 'high_ns INTEGER NOT NULL)')
                 meta = self.db.execute('SELECT schema_version, ack_version FROM receipt_meta WHERE id=1').fetchone()
-                if meta is None:
+                if meta is None and not foreign:
                     self.db.execute('INSERT INTO receipt_meta VALUES(1,?,?)', (SCHEMA_VERSION, ACK_VERSION))
-                elif tuple(meta) != (SCHEMA_VERSION, ACK_VERSION):
+                elif meta is None or tuple(meta) != (SCHEMA_VERSION, ACK_VERSION):
+                    # Tables and version row are created in ONE transaction: rows
+                    # without a version are not ours, never stamp them as version 1.
+                    raise ReceiptError('SCHEMA_MISMATCH')
+                columns = tuple((c[1], c[2], c[3], c[5]) for c in self.db.execute('PRAGMA table_info(receipts)'))
+                if columns != _RECEIPT_COLUMNS:
                     raise ReceiptError('SCHEMA_MISMATCH')
         except BaseException as primary:
             # I1 variant: a failing close() must not replace the opening error.
@@ -225,7 +240,7 @@ class ReceiptJournal:
                 self.db.close()
             except BaseException as close_error:
                 primary.add_note(f'JOURNAL_CLOSE_FAILED: {type(close_error).__name__}')
-            if _is_busy(primary):
+            if _is_busy(primary) or (isinstance(primary, ReceiptError) and primary.code == 'JOURNAL_BUSY'):
                 # I3: another connection owns the journal (or holds its lock).
                 raise ReceiptError('JOURNAL_OWNER_BUSY') from primary
             raise
@@ -235,23 +250,38 @@ class ReceiptJournal:
         with self._tx_lock:
             if getattr(self, '_poisoned', False):
                 raise ReceiptError('JOURNAL_POISONED')
-            self.db.execute('BEGIN IMMEDIATE')
-            committing = False
+            if self._in_tx:
+                # The lock is re-entrant: a callback (clock) of this thread got here.
+                raise ReceiptError('JOURNAL_REENTRANT')
+            stage = 'BEGIN'
             try:
+                self._in_tx = True
+                # Inside the try: an interrupt right after BEGIN must not leave the
+                # transaction (and its write lock) open.
+                self.db.execute('BEGIN IMMEDIATE')
+                stage = 'BODY'
                 yield
-                committing = True
+                stage = 'COMMIT'
                 self.db.execute('COMMIT')
             except BaseException as primary:
                 # R6 B2: never mask the primary error (see durable_grants).
                 # R13-NR05: a COMMIT error after the transaction ended latches.
-                _rollback_keep_primary(self, primary, committing=committing)
+                _rollback_keep_primary(self, primary, committing=stage == 'COMMIT')
+                code = _begin_refusal_code(self, primary) if stage == 'BEGIN' else None
+                if code is not None:
+                    raise ReceiptError(code) from primary
                 raise
+            finally:
+                self._in_tx = False
 
     def _clock(self) -> int:
         now = self._now()
         if type(now) is not int or not 0 < now <= MAX_CLOCK_NS:
             raise ReceiptError('INVALID_CLOCK')
         last = self.db.execute('SELECT high_ns FROM clock_guard WHERE id=1').fetchone()
+        if last is not None and not _valid_stored_clock(last[0]):
+            self._poisoned = True
+            raise ReceiptError('JOURNAL_INVALID_STORED_CLOCK')
         if last is not None and now < last[0]:
             raise ReceiptError('CLOCK_ROLLBACK')
         self.db.execute('INSERT INTO clock_guard(id,high_ns) VALUES(1,?) '
@@ -365,18 +395,34 @@ class ReceiptJournal:
             return cur.rowcount
 
     def state(self, subject: str, request_id: str):
-        """(state, reason) or None; read-only, no clock tick."""
+        """(state, reason) or None; read-only, no clock tick. Only committed rows:
+        refused inside a transaction and after the journal latched (outcome unknown)."""
         with self._tx_lock:
-            row = self.db.execute('SELECT state, reason FROM receipts WHERE subject=? AND request_id=?',
-                                  (subject, request_id)).fetchone()
+            if getattr(self, '_poisoned', False):
+                raise ReceiptError('JOURNAL_POISONED')
+            if self._in_tx:
+                raise ReceiptError('JOURNAL_REENTRANT')
+            try:
+                row = self.db.execute('SELECT state, reason FROM receipts WHERE subject=? AND request_id=?',
+                                      (subject, request_id)).fetchone()
+            except sqlite3.Error as exc:
+                raise ReceiptError('JOURNAL_STORAGE_FAULT') from exc
             return tuple(row) if row else None
 
     def close(self):
         with self._tx_lock:
-            self.db.close()
+            try:
+                self.db.close()
+            except sqlite3.Error as exc:
+                raise ReceiptError('JOURNAL_CLOSE_FAILED') from exc
 
     def __enter__(self):
         return self
 
-    def __exit__(self, *args):
-        self.close()
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            self.close()
+        except ReceiptError as close_error:
+            if exc is None:
+                raise
+            exc.add_note(close_error.code)        # never replace the body's error
