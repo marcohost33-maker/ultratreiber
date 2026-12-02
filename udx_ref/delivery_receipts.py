@@ -406,8 +406,14 @@ class ReceiptJournal:
                 row = self.db.execute('SELECT state, reason FROM receipts WHERE subject=? AND request_id=?',
                                       (subject, request_id)).fetchone()
             except sqlite3.Error as exc:
-                raise ReceiptError('JOURNAL_STORAGE_FAULT') from exc
+                # A read changes nothing, so it never latches.
+                raise ReceiptError('JOURNAL_BUSY' if _is_busy(exc) else 'JOURNAL_STORAGE_FAULT') from exc
             return tuple(row) if row else None
+
+    @property
+    def latched(self) -> bool:
+        """True: every further call is refused with JOURNAL_POISONED until a restart."""
+        return getattr(self, '_poisoned', False)
 
     def close(self):
         with self._tx_lock:

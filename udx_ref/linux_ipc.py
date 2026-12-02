@@ -122,6 +122,16 @@ def _journal_call(method, *args):
     except sqlite3.Error as exc:
         logging.getLogger(__name__).error('UDX_JOURNAL_STORAGE_FAULT: %s', type(exc).__name__)
         raise ReceiptError('JOURNAL_STORAGE_FAULT') from exc
+    except ReceiptError as exc:
+        _log_journal_refusal(exc)
+        raise
+
+
+def _log_journal_refusal(exc):
+    """The operator sees every refusal the journal itself causes (busy, full,
+    damaged, latched). Refusals caused by a request (replay, wrong ACK) are not logged."""
+    if exc.code.startswith('JOURNAL_'):
+        logging.getLogger(__name__).error('UDX_%s', exc.code)
 
 
 def serve_connection_acked(conn, broker, journal):
@@ -197,6 +207,8 @@ def serve_connection_acked(conn, broker, journal):
         # already latched the journal, so the next reserve() is refused.
         if isinstance(exc, sqlite3.Error):
             logging.getLogger(__name__).error('UDX_ACK_STORAGE_FAULT: %s', type(exc).__name__)
+        else:
+            _log_journal_refusal(exc)
         return _journaled_terminal_state(journal, peer.subject, rid)
     try:
         receipt = encode_receipt(rid, state)
@@ -259,7 +271,9 @@ def serve_forever(runtime_dir, *, max_connections=0, receipt_journal=None):
     running workers have finished (a bounded run that reaches max_connections
     after a fault ends the same way), which also releases the journal for a
     restart (fail-closed and visible to the process supervisor). Not covered:
-    a worker that hangs instead of raising.
+    a worker that hangs instead of raising. W31.1: a latched journal (its state
+    is unknown or damaged, only a restart helps) ends the run in the same way,
+    logged as UDX_JOURNAL_LATCHED; a journal that is only busy does not.
     """
     if not supported() or os.geteuid() == 0:
         raise RuntimeError('Linux unprivileged execution required')
@@ -302,6 +316,11 @@ def serve_forever(runtime_dir, *, max_connections=0, receipt_journal=None):
                             serve_connection(conn, broker)
                         else:
                             serve_connection_acked(conn, broker, journal)
+                            if journal.latched:
+                                # W31.1: only a restart clears a latch. End like a worker
+                                # fault instead of staying alive and refusing everything.
+                                worker_faulted.set()
+                                logging.getLogger(__name__).error('UDX_JOURNAL_LATCHED: admission suspended')
                 except BaseException:
                     # I4: nobody reads the Future, so observe the fault here.
                     # Fixed code only: the exception text may carry request data.

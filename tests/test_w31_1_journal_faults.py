@@ -15,6 +15,7 @@ import socket as socket_module
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -340,6 +341,16 @@ class StateAndClose(FaultCase):
         exc = self.refused('JOURNAL_STORAGE_FAULT', journal.state, SUBJECT, rid())
         self.assertIsInstance(exc.__cause__, sqlite3.Error)
 
+    def test_a_briefly_locked_state_is_busy_and_not_latched(self):
+        for errorcode in (5, 6, 517):
+            journal, _ = self.journal()
+            real = journal.db
+            journal.db = Faulty(real, before={'SELECT state, reason': sqlite_error(errorcode)})
+            self.refused('JOURNAL_BUSY', journal.state, SUBJECT, rid())
+            journal.db = real
+            self.assertIsNone(self.works(journal.state, SUBJECT, rid()))
+            self.assertIs(journal.latched, False)
+
     def test_latched_journal_reports_no_state(self):
         """COMMIT ended with an error: the row may or may not be durable."""
         journal, _ = self.journal()
@@ -510,6 +521,8 @@ class LaneFaults(FaultCase):
         result, sent, dispatched = self.run_lane(journal, r)
         self.assertEqual((result, dispatched), (None, []))
         self.denied(sent, r, 'JOURNAL_BUSY')
+        self.assertEqual(self.messages, ['UDX_JOURNAL_BUSY'])
+        self.assertIs(journal.latched, False)
         other.execute('ROLLBACK')
         self.assertEqual(self.run_lane(journal, r)[0], 'DELIVERED')      # nothing was reserved
 
@@ -536,6 +549,79 @@ class LaneFaults(FaultCase):
             result, sent, dispatched = self.run_lane(journal, r)
             self.assertEqual((result, dispatched), (None, []))
             self.denied(sent, r, code)
+        self.assertIs(journal.latched, True)
+        self.assertEqual(self.messages, ['UDX_JOURNAL_STORAGE_FAULT: OperationalError', 'UDX_JOURNAL_POISONED'])
+
+    def test_every_journal_refusal_is_logged_and_request_errors_are_not(self):
+        journal, _ = self.journal()
+        r = rid()
+        self.assertEqual(self.run_lane(journal, r)[0], 'DELIVERED')
+        self.denied(self.run_lane(journal, r)[1], r, 'REPLAY_REJECTED')    # the client's doing
+        self.assertEqual(self.messages, [])
+        journal.db.close()                                                 # typed at BEGIN
+        for code in ('JOURNAL_STORAGE_FAULT', 'JOURNAL_POISONED'):
+            r = rid()
+            self.denied(self.run_lane(journal, r)[1], r, code)
+        self.assertEqual(self.messages, ['UDX_JOURNAL_STORAGE_FAULT', 'UDX_JOURNAL_POISONED'])
+
+    def test_a_typed_refusal_of_the_ack_is_logged(self):
+        journal, _ = self.journal()
+        r = rid()
+        real_acknowledge = journal.acknowledge
+
+        def acknowledge(*args):
+            journal.db.execute("UPDATE receipts SET response_sha256='damaged'")
+            return real_acknowledge(*args)
+        journal.acknowledge = acknowledge
+        result, sent, _ = self.run_lane(journal, r)
+        self.assertEqual((result, len(sent)), (None, 1))
+        self.assertEqual(self.messages, ['UDX_JOURNAL_INVALID_STORED_DIGEST'])
+
+    def test_raw_commit_error_never_books_a_false_or_second_receipt(self):
+        """Raw COMMIT errors at each of the three steps, each with the write kept
+        or lost. What the client saw is compared with the file after a restart."""
+        steps = {1: 'reserve', 2: 'respond', 3: 'acknowledge'}
+        for nth, step in steps.items():
+            for kept in (True, False):
+                with self.subTest(step=step, kept=kept):
+                    journal, path = self.journal()
+                    real = journal.db
+
+                    class Commit(Faulty):
+                        def execute(self, sql, *args):
+                            if sql == 'COMMIT':
+                                self.hits += 1
+                                if self.hits == nth:
+                                    real.execute('COMMIT' if kept else 'ROLLBACK')
+                                    raise sqlite_error(10)
+                            return real.execute(sql, *args)
+                    journal.db = Commit(real)
+                    r = rid()
+                    result, sent, dispatched = self.run_lane(journal, r)
+                    self.assertIsNone(result)
+                    self.assertEqual(len(dispatched), 0 if nth == 1 else 1)
+                    if nth == 1:
+                        self.denied(sent, r, 'JOURNAL_STORAGE_FAULT')
+                    else:                                                  # response only; never a receipt
+                        self.assertEqual(len(sent), 0 if nth == 2 else 1)
+                    self.assertIs(journal.latched, True)
+                    good = {'version': dr.ACK_VERSION, 'request_id': r, 'verdict': 'ACCEPTED',
+                            'response_sha256': dr.response_digest(RESPONSE)}
+                    self.refused('JOURNAL_POISONED', journal.acknowledge, SUBJECT, r, good)
+                    journal.close()
+                    after = self.construct(ReceiptJournal, path)
+                    after.recover()
+                    row = after.state(SUBJECT, r)
+                    # DELIVERED only where a valid ACK for a sent response had arrived.
+                    expected = {(1, False): None, (3, True): 'DELIVERED'}.get((nth, kept), 'UNCERTAIN')
+                    self.assertEqual(row[0] if row else None, expected)
+                    result, sent, again = self.run_lane(after, r)
+                    if expected is None:                                   # never dispatched before
+                        self.assertEqual((result, len(again)), ('DELIVERED', 1))
+                    else:
+                        self.assertEqual((result, again), (None, []))      # no second dispatch or receipt
+                        self.denied(sent, r, 'REPLAY_REJECTED')
+                        self.assertEqual(after.state(SUBJECT, r)[0], expected)
 
     def test_storage_fault_in_respond_sends_no_byte(self):
         journal, path = self.journal()
@@ -601,7 +687,9 @@ class SupervisorClose(FaultCase):
     """serve_forever with a fake listener: a failing journal close must neither
     replace the primary error nor leave the socket path behind."""
 
-    def serve(self, close_error):
+    def serve(self, close_error, latched=None):
+        """latched: None = accept() fails at once; True/False = one request is
+        served, then the state of the journal's latch decides."""
         base = self.directory()
         path = base / 'udx.sock'
         primary = RuntimeError('W31_1_PRIMARY')
@@ -620,13 +708,42 @@ class SupervisorClose(FaultCase):
             def listen(self, n):
                 pass
 
+            calls = 0
+
             def accept(self):
+                self.calls += 1
+                if latched is not None and self.calls == 1:
+                    return Connection(), None
+                if latched is not None and self.calls == 2:
+                    self_test.assertTrue(served.wait(10))
+                    for _ in range(1000):                 # the worker sets its flag after serving
+                        if not latched or len(messages) > 1:
+                            break
+                        time.sleep(0.01)
+                    if latched:
+                        return Connection(), None
                 raise primary
+
+        class Connection:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def close(self):
+                pass
+
+        self_test, served = self, threading.Event()
+
+        def reserve(subject, r):
+            served.set()
+            raise ReceiptError('JOURNAL_POISONED' if latched else 'JOURNAL_BUSY')
 
         def close():
             if close_error is not None:
                 raise close_error
-        journal = SimpleNamespace(recover=lambda: 0, close=close)
+        journal = SimpleNamespace(recover=lambda: 0, close=close, reserve=reserve, latched=bool(latched))
         messages = self.capture_log()
         fake_socket = SimpleNamespace(socket=lambda *a: Listener(), AF_UNIX=1,
                                       SOCK_STREAM=socket_module.SOCK_STREAM)
@@ -635,11 +752,31 @@ class SupervisorClose(FaultCase):
                 mock.patch.object(linux_ipc, 'verify_directory', lambda d: base), \
                 mock.patch.object(linux_ipc, 'socket', fake_socket), \
                 mock.patch.object(linux_ipc.stat, 'S_ISSOCK', lambda m: True), \
+                mock.patch.object(linux_ipc, 'serve_connection_acked', lambda c, b, j: self.refuse(j)), \
                 mock.patch.object(linux_ipc, 'ReceiptJournal', lambda p, exclusive_owner: journal):
             exc = self.caught(lambda: linux_ipc.serve_forever(str(base), receipt_journal='x'))
-        self.assertIs(exc, primary)
+        if latched:
+            self.assertEqual((type(exc), str(exc)), (RuntimeError, 'UDX_WORKER_FAULT'))
+        else:
+            self.assertIs(exc, primary)
         self.assertFalse(path.exists())
         return messages
+
+    @staticmethod
+    def refuse(journal):
+        try:
+            linux_ipc._journal_call(journal.reserve, SUBJECT, rid())
+        except ReceiptError:
+            pass
+
+    def test_a_latched_journal_ends_the_server_visibly(self):
+        """Only a restart can clear a latch: end like a worker fault, do not stay
+        alive refusing everything."""
+        self.assertEqual(self.serve(None, latched=True),
+                         ['UDX_JOURNAL_POISONED', 'UDX_JOURNAL_LATCHED: admission suspended'])
+
+    def test_a_briefly_locked_journal_does_not_end_the_server(self):
+        self.assertEqual(self.serve(None, latched=False), ['UDX_JOURNAL_BUSY'])
 
     def test_close_failure_keeps_the_primary_error_and_removes_the_socket(self):
         self.assertEqual(self.serve(ReceiptError('JOURNAL_CLOSE_FAILED')), ['UDX_JOURNAL_CLOSE_FAILED'])

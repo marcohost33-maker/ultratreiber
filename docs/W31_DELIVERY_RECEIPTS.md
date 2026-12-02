@@ -117,6 +117,60 @@ recover()            RESERVED/RESPONDING -> UNCERTAIN (RECOVERED_AFTER_CRASH); n
   sofort, das Ende der Accept-Schleife erst mit der nächsten Verbindung (bis dahin bleibt das
   Journal gesperrt).
 
+### W31.1: Speicherfehler und Absturzfenster (2026-12-02)
+
+Nachgestellt an `bb4b40b`, dann behoben (gilt für `delivery_receipts` und, wo genannt, `durable_grants`):
+
+- **BEGIN ist typisiert (beide Speicher).** Fremde Sperre → `JOURNAL_BUSY`, es wurde nichts
+  geändert, ein neuer Versuch ist erlaubt. Alles andere (geschlossen, beschädigt, E/A-Fehler,
+  liegengebliebene Transaktion) → `JOURNAL_STORAGE_FAULT`; danach ist die Instanz gesperrt
+  (`JOURNAL_POISONED`). Der SQLite-Fehler bleibt als `__cause__` erhalten.
+- **Abbruch direkt nach BEGIN (beide).** Ein Interrupt ließ die Transaktion samt Schreibsperre
+  offen. Jetzt wird zurückgerollt.
+- **Verschachtelter Aufruf aus der Uhr (beide).** → `JOURNAL_REENTRANT`; der äußere Aufruf läuft weiter.
+- **Beschädigte gespeicherte Uhr (beide).** Text gab `TypeError`, ein negativer Wert schaltete die
+  Rücklauf-Prüfung still aus. Jetzt `JOURNAL_INVALID_STORED_CLOCK` und Sperre.
+- **Fremdes Schema.** Eine Datei mit `receipts`, aber ohne Versionszeile, wurde als Version 1
+  gestempelt. Jetzt `SCHEMA_MISMATCH`, ebenso bei abweichenden Spalten.
+- **`state()` und `close()` sind typisiert.** `state()` liefert nichts aus einer offenen Transaktion
+  und nichts nach der Sperre: nach einem COMMIT mit Fehler ist offen, ob die Zeile dauerhaft ist.
+- **ACK-Lane.** Ein Speicherfehler in `reserve()`, `respond()` oder `unacknowledged()` beendete den
+  ganzen Server als `UDX_WORKER_FAULT`. Jetzt: `reserve()` → `DENIED`, kein Dispatch; `respond()` →
+  kein Antwortbyte; `unacknowledged()` → Zeile bleibt offen für `recover()`. Im Log steht nur der
+  Fehlertyp.
+- **Kurz belegt oder gesperrt.** Ein kurz belegtes Journal (`JOURNAL_BUSY`) sperrt nicht: Der
+  nächste Request geht wieder. Ein gesperrtes Journal hilft nur ein Neustart ab. Darum endet der
+  Server dann wie bei `UDX_WORKER_FAULT`, und zwar beim nächsten Verbindungsversuch. Im Log steht
+  `UDX_JOURNAL_LATCHED`. Jede Ablehnung, die das Journal selbst auslöst (`JOURNAL_*`), steht als
+  fester Code im Log; Fehler des Clients (z. B. Replay) nicht.
+- **Roher COMMIT-Fehler.** An `reserve()`, `respond()` und `acknowledge()` nachgestellt, jeweils
+  mit behaltenem und mit verlorenem Schreiben: keine Quittung an den Client, keine zweite
+  Ausführung, und `DELIVERED` steht nach dem Neustart nur, wenn ein gültiges ACK vorlag.
+- **Server-Ende.** Scheitert `close()`, bleibt der Hauptfehler sichtbar und der Socket wird entfernt.
+
+Unverändert: Fehler innerhalb einer Transaktion, beim COMMIT und (außer Sperren) beim Öffnen
+erreichen den Aufrufer als roher `sqlite3.Error` (Invariante I1, Test `only_busy_and_locked...`).
+
+**Absturzfenster** (`tests/test_w31_1_crash_windows.py`): Ein Kindprozess endet mit `os._exit` vor
+und nach jeder SQL-Anweisung, jedem Senden und dem Dispatch der echten Lane. Geprüft wird nach dem
+Neustart, dass nichts nach außen ging, was das Journal nicht weiß, und dass ein Replay abgewiesen
+wird. Zusätzlich wird die WAL-Datei hinter jedem Commit an vielen Stellen abgeschnitten oder
+beschädigt: Der Zustand fällt genau auf den letzten fertigen Commit zurück.
+
+**Grenze:** Das ist **kein Stromausfall-Test.** Nicht gedeckt sind Laufwerke oder Dateisysteme, die
+ein `fsync` fälschlich als erledigt melden, umsortierte Schreibvorgänge vor dem letzten `fsync`, ein
+Absturz mitten in SQLite, und die Dauerhaftigkeit des Verzeichniseintrags einer **neu angelegten**
+Journaldatei (das Projekt ruft selbst kein `fsync` auf dem Verzeichnis auf). Der Linux-Test, der die
+`fsync`-Aufrufe mit `strace` zählt, überspringt sich ohne `strace`; er lief lokal nicht.
+
+**ACK ohne Geheimnis:** Das ACK enthält nichts, was nur ein Leser der Antwort kennen kann. Wer die
+Antwort vorhersagt, kann das ACK schon vor dem Lesen schicken. Das gehört zur Claim-Grenze oben
+(gleiche UID, fälschbar) und ist nicht behoben.
+
+Belege (Windows 11, CPython 3.14.4, SQLite 3.50.4): 53 Fehlertests und 6 Absturztests (davon 1
+übersprungen); 29 von 29 Mutanten der neuen Wächter getötet (Stand `085be28`);
+`evidence/w31_1_dk_spec.json` mit 37 Fällen. **Offen:** Linux-Lauf (Lane über echte Sockets, Guard-Sweep mit Baseline, `strace`).
+
 ## Belege (lokal, Linux, unprivilegiert)
 
 Alle Läufe unter einer unprivilegierten UID (65534, `setpriv`, Kopie des Arbeitsbaums), weil
@@ -155,7 +209,8 @@ GCC-Build mit `fcntl.F_SEAL_*`), Linux 6.18.
 
 ## Was W31 NICHT belegt
 
-- **Stromausfall.** Getestet ist der Prozessabsturz (SIGKILL). Die Dauerhaftigkeit bei
+- **Stromausfall.** Getestet ist der Prozessabsturz (SIGKILL; seit W31.1 an jeder SQL-Anweisung,
+  dazu abgeschnittene WAL-Dateien, siehe Abschnitt W31.1). Die Dauerhaftigkeit bei
   Stromausfall folgt aus `synchronous=FULL` im WAL-Modus laut SQLite-Dokumentation, nicht aus
   einem eigenen Versuch (kein Power-Cut-Rig, Dateisystem- und Laufwerks-Cache ungeprüft).
 - **Windows / Named Pipes, C++.** Keine ACK-Lane dort; `windows_pipe.py` und die C++-Quellen
