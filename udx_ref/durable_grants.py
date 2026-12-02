@@ -108,20 +108,38 @@ def _is_busy(exc) -> bool:
             and (getattr(exc, 'sqlite_errorcode', 0) & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED))
 
 
+# SQLite result codes at BEGIN that can heal without a restart:
+# NOMEM, INTERRUPT, IOERR, FULL, CANTOPEN, PROTOCOL (including extended codes).
+_TRANSIENT_CODES = frozenset((7, 9, 10, 13, 14, 15))
+# ... but not these IOERR kinds: a failed fsync (FSYNC, DIR_FSYNC) or damaged
+# data (DATA, CORRUPTFS) also questions what was written before.
+_DAMAGE_CODES = frozenset((1034, 1290, 8202, 8458))
+
+
+def _is_transient(exc) -> bool:
+    code = getattr(exc, 'sqlite_errorcode', 0)
+    return (code & 0xff) in _TRANSIENT_CODES and code not in _DAMAGE_CODES
+
+
 def _begin_refusal_code(store, primary: BaseException):
     """Typed code for a BEGIN that SQLite refused (None: not a SQLite error).
 
     Call after ``_rollback_keep_primary``. A refused BEGIN has changed no row.
-    Only a lock held by somebody else (BUSY/LOCKED, store still healthy) can go
-    away by itself: JOURNAL_BUSY, the next call may try again. Everything else
-    (closed, corrupt or unreadable file, a stray open transaction) latches the
-    store: JOURNAL_STORAGE_FAULT now, JOURNAL_POISONED afterwards. Shared by
+    A lock held by somebody else (BUSY/LOCKED) is JOURNAL_BUSY, a fault that can
+    go away by itself (``_is_transient``) is JOURNAL_STORAGE_FAULT; in both cases
+    the next call may try again. Latching there would also refuse the ACK of
+    every other request in flight. Everything else (closed, corrupt, a failed
+    fsync, a stray open transaction, a failed clean-up) latches the store:
+    JOURNAL_STORAGE_FAULT now, JOURNAL_POISONED afterwards. Shared by
     DurableGrantStore and delivery_receipts.ReceiptJournal.
     """
     if not isinstance(primary, sqlite3.Error):
         return None
-    if _is_busy(primary) and not getattr(store, '_poisoned', False):
-        return 'JOURNAL_BUSY'
+    if not getattr(store, '_poisoned', False):
+        if _is_busy(primary):
+            return 'JOURNAL_BUSY'
+        if _is_transient(primary):
+            return 'JOURNAL_STORAGE_FAULT'
     store._poisoned = True
     return 'JOURNAL_STORAGE_FAULT'
 

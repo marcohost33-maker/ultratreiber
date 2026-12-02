@@ -173,9 +173,12 @@ class BeginTests:
 
     def test_error_codes_at_begin(self):
         for number, code, latched in ((5, 'JOURNAL_BUSY', False), (517, 'JOURNAL_BUSY', False),
-                                      (6, 'JOURNAL_BUSY', False), (10, 'JOURNAL_STORAGE_FAULT', True),
-                                      (11, 'JOURNAL_STORAGE_FAULT', True), (13, 'JOURNAL_STORAGE_FAULT', True),
-                                      (26, 'JOURNAL_STORAGE_FAULT', True)):
+                                      (6, 'JOURNAL_BUSY', False),
+                                      # can heal by itself: refused, not latched
+                                      *((n, 'JOURNAL_STORAGE_FAULT', False) for n in (7, 9, 10, 266, 13, 14, 15)),
+                                      # generic error, corrupt, fsync, dir fsync, data, corrupt fs, not a db
+                                      *((n, 'JOURNAL_STORAGE_FAULT', True) for n in
+                                        (1, 11, 1034, 1290, 8202, 8458, 26))):
             with self.subTest(number=number):
                 store, _ = self.open_store()
                 real = store.db
@@ -191,10 +194,11 @@ class BeginTests:
 
     def test_busy_with_failed_cleanup_is_a_storage_fault(self):
         """A BUSY whose clean-up also failed is an unknown state: no retry promise."""
-        store, _ = self.open_store()
-        store.db = Faulty(store.db, after={'BEGIN': sqlite_error(5)}, before={'ROLLBACK': sqlite_error(10)})
-        self.refused('JOURNAL_STORAGE_FAULT', self.step, store)
-        self.refused('JOURNAL_POISONED', self.step, store)
+        for number in (5, 10):
+            store, _ = self.open_store()
+            store.db = Faulty(store.db, after={'BEGIN': sqlite_error(number)}, before={'ROLLBACK': sqlite_error(10)})
+            self.refused('JOURNAL_STORAGE_FAULT', self.step, store)
+            self.refused('JOURNAL_POISONED', self.step, store)
 
     def test_closed_store(self):
         store, _ = self.open_store()
@@ -475,7 +479,7 @@ class LaneFaults(FaultCase):
     def setUp(self):
         self.messages = self.capture_log()
 
-    def run_lane(self, journal, r, *, send_fails=False, ack=True):
+    def run_lane(self, journal, r, *, send_fails=False, ack=True, before_ack=None):
         good = dr.encode_ack(r, dr.response_digest(RESPONSE), 'ACCEPTED')
         frames = [linux_ipc.HEADER.pack(len(good)), good]
         sent, dispatched = [], []
@@ -488,6 +492,8 @@ class LaneFaults(FaultCase):
         def recv(conn, size, **kw):
             if not ack:
                 raise ConnectionError('closed')
+            if before_ack is not None and len(frames) == 2:
+                before_ack()
             return frames.pop(0)
         conn = SimpleNamespace(settimeout=lambda v: None, sendall=sendall)
         broker = SimpleNamespace(handle=lambda raw, peer: dispatched.append(raw) or {})
@@ -540,6 +546,35 @@ class LaneFaults(FaultCase):
                 self.assertEqual(self.messages, ['UDX_JOURNAL_STORAGE_FAULT: OperationalError'])
                 journal.db = real
                 self.assertIsNone(journal.state(SUBJECT, r))
+
+    def other_request_fails_while_one_waits_for_its_ack(self, **fault):
+        """(result, frames sent) of the waiting request, reply code of the failing
+        one, result of the next one, latched?"""
+        journal, _ = self.journal()
+        real, other, seen = journal.db, rid(), {}
+
+        def before_ack():
+            journal.db = Faulty(real, **fault)
+            _, seen['sent'], dispatched = self.run_lane(journal, other)
+            self.assertEqual(dispatched, [])
+            journal.db = real
+        result, sent, _ = self.run_lane(journal, rid(), before_ack=before_ack)
+        self.denied(seen['sent'], other, 'JOURNAL_STORAGE_FAULT')
+        return result, len(sent), self.run_lane(journal, rid())[0], journal.latched
+
+    def test_a_passing_begin_fault_costs_no_other_request_its_receipt(self):
+        for number in (7, 10, 13, 14):
+            with self.subTest(number=number):
+                self.assertEqual(
+                    self.other_request_fails_while_one_waits_for_its_ack(before={'BEGIN': sqlite_error(number)}),
+                    ('DELIVERED', 2, 'DELIVERED', False))
+
+    def test_a_real_latch_still_stops_every_request(self):
+        """Negative control: unknown COMMIT outcome or damage, no receipt any more."""
+        for fault in ({'after': {'COMMIT': sqlite_error(10)}}, {'before': {'BEGIN': sqlite_error(11)}}):
+            with self.subTest(fault=fault):
+                self.assertEqual(self.other_request_fails_while_one_waits_for_its_ack(**fault),
+                                 (None, 1, None, True))
 
     def test_uncertain_reserve_commit_is_denied_and_latches(self):
         journal, path = self.journal()
