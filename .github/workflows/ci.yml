@@ -85,7 +85,7 @@ jobs:
           evidence/w25_dk_spec.json evidence/w26_dk_spec.json evidence/w26_carryover_dk_spec.json
           evidence/w27_dk_spec.json evidence/w28_dk_spec.json
           evidence/w13_dk_spec.json evidence/w18_dk_spec.json evidence/w24_dk_spec.json
-          evidence/w30_dk_spec.json evidence/w31_dk_spec.json
+          evidence/w30_dk_spec.json evidence/w31_dk_spec.json evidence/w31_1_dk_spec.json
           --expect-stale evidence/w13_dk_spec.json=2 --expect-stale evidence/w18_dk_spec.json=1
           --expect-stale evidence/w24_dk_spec.json=1 --expect-stale evidence/w27_dk_spec.json=2
           --json "$RUNNER_TEMP/udx_dk_portable.json"
@@ -127,7 +127,8 @@ jobs:
     # (mutant UNTYPED); import/setUpClass errors are STRUCTURAL, never a kill;
     # EQUIVALENT pins must name an existing witness test. The W27 DK cases
     # GS6/GS8 are re-anchored in w28_dk_spec.json (w27: --expect-stale 2).
-    timeout-minutes: 30
+    # W31.1: 23 min 48 s at bb4b40b (run 46198235757), and W31.1 adds guards and tests.
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash

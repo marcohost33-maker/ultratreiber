@@ -74,7 +74,10 @@ DEFAULT_MODULES = ('udx_ref/core.py', 'udx_ref/credentialed_handoff.py', 'udx_re
                    'udx_ref/linux_ipc.py', 'udx_ref/perception.py', 'udx_ref/portal_boundary.py',
                    'udx_ref/portal_request.py', 'udx_ref/preview_gate.py', 'udx_ref/sealed_snapshot.py')
 # Tests of the mutation tooling itself run nested mutation runs; they say nothing about a guard.
-EXCLUDED_TESTS = ('test_w26_dk_runner', 'test_w27_guard_sweep', 'test_w28_guard_sweep_v2')
+# W31.1: the crash-window tests start one process per crash point. They check order and
+# durability, not refusals, and are discriminated by evidence/w31_1_dk_spec.json instead.
+EXCLUDED_TESTS = ('test_w26_dk_runner', 'test_w27_guard_sweep', 'test_w28_guard_sweep_v2',
+                  'test_w31_1_crash_windows')
 # W28.1 (Codex review on #8): a condition may have side effects, e.g.
 # 'if len(raw) > MAX_STATUS or sock.send(raw) != len(raw)'. Replacing it by a bare
 # literal also removed the send, so positive tests failed and counted as a kill

@@ -11,7 +11,7 @@
   {
    "name": "W31-DK1 Antwort wird vor dem Receipt-Commit gesendet (kein write-ahead)",
    "datei": "udx_ref/linux_ipc.py",
-   "alt": "        payload = _encode_response(broker.handle(raw, peer))\n        journal.respond(peer.subject, rid, response_digest(payload))\n    except (ReceiptError, ValueError):\n        return _close_open(journal, peer.subject, rid, 'DISPATCH_FAILED')\n    try:\n        conn.sendall(HEADER.pack(len(payload)) + payload)\n    except (ConnectionError, OSError):",
+   "alt": "        payload = _encode_response(broker.handle(raw, peer))\n        _journal_call(journal.respond, peer.subject, rid, response_digest(payload))\n    except (ReceiptError, ValueError):\n        return _close_open(journal, peer.subject, rid, 'DISPATCH_FAILED')\n    try:\n        conn.sendall(HEADER.pack(len(payload)) + payload)\n    except (ConnectionError, OSError):",
    "neu": "        payload = _encode_response(broker.handle(raw, peer))\n        conn.sendall(HEADER.pack(len(payload)) + payload)\n        journal.respond(peer.subject, rid, response_digest(payload))\n    except (ReceiptError, ValueError):\n        return _close_open(journal, peer.subject, rid, 'DISPATCH_FAILED')\n    try:\n        pass\n    except (ConnectionError, OSError):",
    "test": "tests/test_w31_delivery_receipts.py::AckedLaneSocketpair::test_no_response_without_committed_receipt"
   },
