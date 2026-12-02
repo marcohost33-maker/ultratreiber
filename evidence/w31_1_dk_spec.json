@@ -23,10 +23,10 @@
    "test": "tests/test_w31_1_journal_faults.py::GrantStoreBegin::test_locked_begin_is_busy_and_not_latched"
   },
   {
-   "name": "W31.1-DK3 BUSY trotz gescheiterter Bereinigung wiederholbar",
+   "name": "W31.1-DK3 Belegt oder heilbar trotz gescheiterter Bereinigung",
    "datei": "udx_ref/durable_grants.py",
-   "alt": " and not getattr(store, '_poisoned', False):\n        return 'JOURNAL_BUSY'",
-   "neu": ":\n        return 'JOURNAL_BUSY'",
+   "alt": "    if not getattr(store, '_poisoned', False):\n        if _is_busy(primary):",
+   "neu": "    if True:\n        if _is_busy(primary):",
    "test": "tests/test_w31_1_journal_faults.py::JournalBegin::test_busy_with_failed_cleanup_is_a_storage_fault"
   },
   {
@@ -266,6 +266,55 @@
    "alt": "            store._poisoned = True\n            primary.add_note('JOURNAL_COMMIT_OUTCOME_UNKNOWN')",
    "neu": "            primary.add_note('JOURNAL_COMMIT_OUTCOME_UNKNOWN')",
    "test": "tests/test_w31_1_journal_faults.py::LaneFaults::test_raw_commit_error_never_books_a_false_or_second_receipt"
+  },
+  {
+   "name": "W31.1-DK38 Heilbarer BEGIN-Fehler sperrt: fremder Auftrag verliert Quittung",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "        if _is_transient(primary):\n            return 'JOURNAL_STORAGE_FAULT'\n",
+   "neu": "",
+   "test": "tests/test_w31_1_journal_faults.py::LaneFaults::test_a_passing_begin_fault_costs_no_other_request_its_receipt"
+  },
+  {
+   "name": "W31.1-DK39 Heilbarer BEGIN-Fehler sperrt (Grants)",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "        if _is_transient(primary):\n            return 'JOURNAL_STORAGE_FAULT'\n",
+   "neu": "",
+   "test": "tests/test_w31_1_journal_faults.py::GrantStoreBegin::test_error_codes_at_begin"
+  },
+  {
+   "name": "W31.1-DK40 Gescheitertes fsync gilt als heilbar",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": " and code not in _DAMAGE_CODES",
+   "neu": "",
+   "test": "tests/test_w31_1_journal_faults.py::JournalBegin::test_error_codes_at_begin"
+  },
+  {
+   "name": "W31.1-DK41 Jeder BEGIN-Fehler gilt als heilbar",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "(code & 0xff) in _TRANSIENT_CODES and",
+   "neu": "",
+   "test": "tests/test_w31_1_journal_faults.py::LaneFaults::test_a_real_latch_still_stops_every_request"
+  },
+  {
+   "name": "W31.1-DK42 Erweiterter E/A-Code nicht erkannt",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "(code & 0xff) in _TRANSIENT_CODES",
+   "neu": "code in _TRANSIENT_CODES",
+   "test": "tests/test_w31_1_journal_faults.py::JournalBegin::test_error_codes_at_begin"
+  },
+  {
+   "name": "W31.1-DK43 Kaputte Uhr sperrt nicht (Grants)",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "            self._poisoned = True\n            raise GrantDenied('JOURNAL_INVALID_STORED_CLOCK')",
+   "neu": "            raise GrantDenied('JOURNAL_INVALID_STORED_CLOCK')",
+   "test": "tests/test_w31_1_journal_faults.py::GrantStoreBegin::test_damaged_stored_clock_latches"
+  },
+  {
+   "name": "W31.1-DK44 Merker in_tx bleibt stehen (Grants)",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "            finally:\n                self._in_tx = False",
+   "neu": "            finally:\n                pass",
+   "test": "tests/test_w31_1_journal_faults.py::GrantStoreBegin::test_nested_call_is_refused_and_the_outer_call_survives"
   }
  ]
 }

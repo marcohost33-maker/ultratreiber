@@ -122,8 +122,10 @@ recover()            RESERVED/RESPONDING -> UNCERTAIN (RECOVERED_AFTER_CRASH); n
 Nachgestellt an `bb4b40b`, dann behoben (gilt für `delivery_receipts` und, wo genannt, `durable_grants`):
 
 - **BEGIN ist typisiert (beide Speicher).** Fremde Sperre → `JOURNAL_BUSY`, es wurde nichts
-  geändert, ein neuer Versuch ist erlaubt. Alles andere (geschlossen, beschädigt, E/A-Fehler,
-  liegengebliebene Transaktion) → `JOURNAL_STORAGE_FAULT`; danach ist die Instanz gesperrt
+  geändert, ein neuer Versuch ist erlaubt. Ein Fehler, der von selbst vergehen kann (Speicher, voll,
+  E/A, nicht zu öffnen, abgebrochen, WAL-Protokoll) → `JOURNAL_STORAGE_FAULT`, ebenfalls ohne Sperre.
+  Alles andere (geschlossen, beschädigt, gescheitertes `fsync`, liegengebliebene Transaktion,
+  gescheiterte Bereinigung) → `JOURNAL_STORAGE_FAULT`; danach ist die Instanz gesperrt
   (`JOURNAL_POISONED`). Der SQLite-Fehler bleibt als `__cause__` erhalten.
 - **Abbruch direkt nach BEGIN (beide).** Ein Interrupt ließ die Transaktion samt Schreibsperre
   offen. Jetzt wird zurückgerollt.
@@ -138,9 +140,16 @@ Nachgestellt an `bb4b40b`, dann behoben (gilt für `delivery_receipts` und, wo g
   ganzen Server als `UDX_WORKER_FAULT`. Jetzt: `reserve()` → `DENIED`, kein Dispatch; `respond()` →
   kein Antwortbyte; `unacknowledged()` → Zeile bleibt offen für `recover()`. Im Log steht nur der
   Fehlertyp.
-- **Kurz belegt oder gesperrt.** Ein kurz belegtes Journal (`JOURNAL_BUSY`) sperrt nicht: Der
-  nächste Request geht wieder. Ein gesperrtes Journal hilft nur ein Neustart ab. Darum endet der
-  Server dann wie bei `UDX_WORKER_FAULT`, und zwar beim nächsten Verbindungsversuch. Im Log steht
+- **Kurzer Fehler oder gesperrt.** Ein kurz belegtes Journal (`JOURNAL_BUSY`) oder ein Fehler, der
+  vergehen kann, sperrt nicht: Nur der betroffene Request wird abgelehnt. Ein zweiter Auftrag, der
+  gerade auf sein ACK wartet, bekommt seine Quittung. Hält der Fehler an, läuft der Server weiter,
+  lehnt alles ab und schreibt jede Ablehnung ins Log.
+  Bei einem gesperrten Journal (COMMIT mit unklarem Ausgang, Schaden) hilft nur ein Neustart; es
+  könnte ohnehin kein Auftrag mehr gebucht werden. Darum endet der
+  Server dann wie bei `UDX_WORKER_FAULT`, und zwar erst beim nächsten Verbindungsversuch (diese
+  Verbindung wird ohne Antwort geschlossen, nichts wurde ausgeführt). Offene Aufträge werden beim
+  Neustart `UNCERTAIN` und nie wiederholt. Ein automatischer Neustart gehört nicht zu diesem Projekt
+  (ROADMAP P1): Ohne Prozessaufsicht bleibt der Dienst aus. Im Log steht
   `UDX_JOURNAL_LATCHED`. Jede Ablehnung, die das Journal selbst auslöst (`JOURNAL_*`), steht als
   fester Code im Log; Fehler des Clients (z. B. Replay) nicht.
 - **Roher COMMIT-Fehler.** An `reserve()`, `respond()` und `acknowledge()` nachgestellt, jeweils
@@ -169,7 +178,7 @@ Antwort vorhersagt, kann das ACK schon vor dem Lesen schicken. Das gehört zur C
 
 Belege (Windows 11, CPython 3.14.4, SQLite 3.50.4): 53 Fehlertests und 6 Absturztests (davon 1
 übersprungen); 29 von 29 Mutanten der neuen Wächter getötet (Stand `085be28`);
-`evidence/w31_1_dk_spec.json` mit 37 Fällen. **Offen:** Linux-Lauf (Lane über echte Sockets, Guard-Sweep mit Baseline, `strace`).
+`evidence/w31_1_dk_spec.json` mit 44 Fällen. **Offen:** Linux-Lauf (Lane über echte Sockets, Guard-Sweep mit Baseline, `strace`).
 
 ## Belege (lokal, Linux, unprivilegiert)
 
