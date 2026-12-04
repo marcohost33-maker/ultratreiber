@@ -251,6 +251,13 @@ def verify_directory(runtime_dir):
     return base
 
 
+# Largest bounded run the CLI accepts (--max-connections; 0 = until signal).
+# The single source of this bound: tools that start the CLI with a bounded run
+# import it instead of repeating a number (W31.2, PR #13: tools/bench_w31_ack.py
+# advertised 1..10000 and aborted above 1000 before measuring).
+MAX_BOUNDED_CONNECTIONS = 1000
+
+
 def serve_forever(runtime_dir, *, max_connections=0, receipt_journal=None):
     """Dedicated non-root, single-thread reference daemon; pre-created private directory required.
 
@@ -454,7 +461,7 @@ def main():
     ap.add_argument('--receipt-journal', default=None,
                     help='W31: absolute path of the private receipt journal (enables the ACK lane)')
     args = ap.parse_args()
-    if args.max_connections < 0 or args.max_connections > 1000:
+    if args.max_connections < 0 or args.max_connections > MAX_BOUNDED_CONNECTIONS:
         ap.error('invalid max-connections')
     serve_forever(args.runtime_dir, max_connections=args.max_connections, receipt_journal=args.receipt_journal)
 

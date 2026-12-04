@@ -10,6 +10,12 @@ disk. The acked lane pays three journal commits (reserve, respond, ack), each
 with synchronous=FULL.
 
 Usage: python tools/bench_w31_ack.py [--requests 200] [--block 20] [--json out.json]
+
+--requests is the number of requests per lane, 1..MAX_BOUNDED_CONNECTIONS (1000,
+imported from udx_ref.linux_ipc), and a multiple of --block. Each lane's server
+is started with --max-connections equal to --requests (one connection per
+request), so the bench accepts exactly what the server CLI accepts; a value
+outside is refused before any server starts (exit 2).
 """
 from __future__ import annotations
 
@@ -28,7 +34,17 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
-from udx_ref.linux_ipc import request_on_socket, request_on_socket_acked, supported  # noqa: E402
+from udx_ref.linux_ipc import (  # noqa: E402
+    MAX_BOUNDED_CONNECTIONS, request_on_socket, request_on_socket_acked, supported)
+
+
+def requests_valid(requests: int, block: int) -> bool:
+    """True when the server CLI accepts --max-connections ``requests``.
+
+    The upper bound is the server's own (W31.2, PR #13 P2: 1..10000 here against
+    0..1000 there aborted every run above 1000 before the first measurement).
+    """
+    return 1 <= block <= requests <= MAX_BOUNDED_CONNECTIONS and requests % block == 0
 
 
 def p95(values):
@@ -62,11 +78,14 @@ def main(argv=None) -> int:
     ap.add_argument('--block', type=int, default=20)
     ap.add_argument('--json')
     args = ap.parse_args(argv)
+    # Arguments first: a refused value never depends on the platform and never
+    # reaches a server process.
+    if not requests_valid(args.requests, args.block):
+        ap.error(f'--requests must be a multiple of --block, 1..{MAX_BOUNDED_CONNECTIONS} '
+                 f'(server --max-connections bound)')
     if not supported() or os.geteuid() == 0:
         print('Linux non-root required', file=sys.stderr)
         return 2
-    if not 1 <= args.block <= args.requests <= 10000 or args.requests % args.block:
-        ap.error('requests must be a multiple of block, 1..10000')
     with tempfile.TemporaryDirectory(prefix='udx-w31-bench-') as tmp:
         base = Path(tmp)
         dirs = {}

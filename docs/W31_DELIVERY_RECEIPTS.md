@@ -215,6 +215,12 @@ GCC-Build mit `fcntl.F_SEAL_*`), Linux 6.18.
   ACK-Lane Median 1,109 ms (p95 1,811), gepaarter Medianfaktor 5,34; 400/400 `DELIVERED`.
   Der Aufpreis sind drei Commits mit `synchronous=FULL` pro Austausch. Keine Durchsatz- oder
   DoS-Zahl.
+- W31.2 (PR #13, Codex P2): `--requests` ist 1..1000, die Grenze von `--max-connections`
+  (`udx_ref.linux_ipc.MAX_BOUNDED_CONNECTIONS`, eine Quelle für Server und Bench). Vorher
+  nahm der Bench 1..10000 an und brach oberhalb von 1000 vor der ersten Messung ab
+  (`invalid max-connections`); jetzt lehnt er vor dem Serverstart ab (Exit 2).
+  `tests/test_w31_2_bench_limits.py` prüft jeden angenommenen Wert gegen die echte
+  Argumentprüfung des Servers.
 
 ## Was W31 NICHT belegt
 
