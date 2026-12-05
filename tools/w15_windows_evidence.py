@@ -38,8 +38,10 @@ EXPECTED_NATIVE_COUNT = 47  # 23 runtime + 24 fault-injection tests pinned to W1
 # W29 (deliberate re-pin, CONTRIBUTING; same 47 test IDs): test_squatter_sees_only_identification
 # bounds its synchronous ConnectNamedPipe/ReadFile with _SyncIoWatchdog and asserts the connect;
 # _serve_with_client waits 3 s instead of 10 s for a client that was connected (serve() has
-# closed the instance). 9 guard-sweep mutants hung until the 180 s limit (CI job 137036592802).
-PINNED_NATIVE_TEST_SHA256 = '518872f0286b5561ef7f1fff06816f20948c25c056c432c1b1ee7821b4384e9b'
+# closed the instance) and closes the server once the client ended without opening the pipe;
+# the CLI tests check the client before waiting for the server. 9 guard-sweep mutants hung
+# until the 180 s limit (CI job 137036592802).
+PINNED_NATIVE_TEST_SHA256 = '1ed5a1d2641a26a71676f46c32a747f0202431a7e1d99b51b73e5c0232a6272f'
 # Public prep (replaces the hard ``HEAD == BASELINE_HEAD`` pin, which no commit
 # after the baseline could ever satisfy): the checkout must DESCEND from the
 # audited W14 baseline AND the code under test must be byte-identical to the

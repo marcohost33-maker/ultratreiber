@@ -148,10 +148,47 @@ def _client_grace(r) -> float:
     return 10.0 if r.reason in _NEVER_CONNECTED else 3.0
 
 
+# Client outcomes that end before the pipe was ever opened.
+_NEVER_OPENED = ('OWN_INTEGRITY_FAILED', 'OPEN_FAILED')
+
+
+class _AbortServeWhen:
+    """Close ``srv`` (aborting a running serve()) once ``gone()`` is true.
+
+    W29: a client that ended without opening the pipe can never connect, so
+    the server only waits out its deadline. Under the guard sweep's client
+    mutants (refuse before CreateFileW) these waits summed to 130-180 s per
+    run against a 180 s limit. close() during serve() is supported and
+    tested (test_close_during_serve_defers_release_to_serving_thread).
+    """
+
+    def __init__(self, srv, gone):
+        self._srv, self._gone = srv, gone
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        while not self._stop.wait(0.05):
+            if self._gone():
+                self._srv.close()
+                return
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._thread.join(2)
+        return False
+
+
 def _serve_with_client(srv, deadline, *client_args, **client_kwargs):
     c = _Client(wp.client_ping, srv.name, *client_args, **client_kwargs)
     c.start()
-    r = srv.serve(deadline)
+    with _AbortServeWhen(srv, lambda: not c.is_alive()
+                         and (c.result is None or c.result.reason in _NEVER_OPENED)):
+        r = srv.serve(deadline)
     c.join(_client_grace(r))
     return r, c
 
@@ -235,7 +272,9 @@ class WindowsPipeRuntime(unittest.TestCase):
             proc = subprocess.Popen([sys.executable, '-m', 'udx_ref.windows_pipe', 'client', '--name', name],
                                     cwd=REPO, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE)
-            r = srv.serve(10.0)
+            # W29: a client process that already failed cannot connect any more.
+            with _AbortServeWhen(srv, lambda: proc.poll() not in (None, 0)):
+                r = srv.serve(10.0)
             out, err = proc.communicate(timeout=20)
         self.assertEqual(proc.returncode, 0, err)
         self.assertEqual(json.loads(out)['response'], 'PEER_OK')
@@ -254,11 +293,13 @@ class WindowsPipeRuntime(unittest.TestCase):
         try:
             self.assertIn('listening', proc.stdout.readline().decode())
             c = wp.client_ping(name)
+            # W29: checked before waiting for the server; a failed client never
+            # connected, and the server would only wait out its 10 s deadline.
+            self.assertEqual(c.response, b'PEER_OK')
             out, err = proc.communicate(timeout=20)
         finally:
             if proc.poll() is None:
                 proc.kill()
-        self.assertEqual(c.response, b'PEER_OK')
         self.assertEqual(proc.returncode, 0, err)
         result = json.loads(out.decode().strip().splitlines()[-1])
         self.assertEqual(result['client_pid'], os.getpid())
@@ -323,11 +364,11 @@ class WindowsPipeRuntime(unittest.TestCase):
             client = _Client(wp.client_ping, name, response_timeout_s=1.0)
             # W29: the squatter's connect and read are synchronous; bounded so a
             # client that never connects fails this test instead of hanging it.
-            with _SyncIoWatchdog(15.0):
+            with _SyncIoWatchdog(5.0):
                 client.start()
                 connected = self.api.ConnectNamedPipe(squat, None) \
                     or self.api.last_error() == wp.ERROR_PIPE_CONNECTED
-                self.assertTrue(connected, 'no client reached the squatter (connect cancelled after 15 s)')
+                self.assertTrue(connected, 'no client reached the squatter (connect cancelled after 5 s)')
                 buf = ctypes.create_string_buffer(1)
                 n = ctypes.c_ulong(0)
                 self.assertTrue(self.api.ReadFile(squat, buf, 1, ctypes.byref(n), None))
