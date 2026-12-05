@@ -46,6 +46,7 @@ import argparse
 import hashlib
 import json
 import os
+import posixpath   # trace paths are Linux paths on every host (W32 CI: Windows read them as \\s\\store)
 import random
 import re
 import shutil
@@ -187,13 +188,13 @@ def normalize(calls: list, store: str) -> list:
     """Successful calls -> journal events. Only paths directly in ``store`` (and
     ``store`` itself) are journal paths; sends go to sockets. An unsupported call
     that touches a journal path aborts."""
-    store = os.path.normpath(store)
+    store = posixpath.normpath(store)
     fds = {}                              # fd -> ('file', path) | ('dir', path) | ('socket',) | ('other',)
     offsets = {}
     events = []
 
     def journal_path(p):
-        return p is not None and (os.path.dirname(os.path.normpath(p)) == store or os.path.normpath(p) == store)
+        return p is not None and (posixpath.dirname(posixpath.normpath(p)) == store or posixpath.normpath(p) == store)
 
     def resolve(dirtok, ptok):
         path = string_arg(ptok).decode('utf-8', 'surrogateescape')
@@ -201,8 +202,8 @@ def normalize(calls: list, store: str) -> list:
             base = fd_arg(dirtok)[1] if dirtok is not None else None
             if base in (None, 'socket', 'other'):
                 raise TraceError('RELATIVE_PATH')
-            path = os.path.join(base, path)
-        return os.path.normpath(path)
+            path = posixpath.join(base, path)
+        return posixpath.normpath(path)
 
     for c in calls:
         name, a, ret = c['name'], c['args'], c['ret']
@@ -315,7 +316,7 @@ class Model:
         kind = ev[0]
         if kind == 'open':
             _, path, create, trunc = ev
-            name = os.path.basename(path)
+            name = posixpath.basename(path)
             if name not in self.names:
                 if not create:
                     raise TraceError('OPEN_OF_UNKNOWN_FILE')
@@ -350,12 +351,12 @@ class Model:
                 self.dir_durable = _apply_dir(self.dir_durable, [op for _, op in self.dir_pending])
                 self.dir_pending = []
         elif kind == 'unlink':
-            name = os.path.basename(ev[1])
+            name = posixpath.basename(ev[1])
             if name in self.names:
                 del self.names[name]
                 self.dir_pending.append((self._new_gid(), ('unlink', name)))
         elif kind == 'rename':
-            src, dst = os.path.basename(ev[1]), os.path.basename(ev[2])
+            src, dst = posixpath.basename(ev[1]), posixpath.basename(ev[2])
             if src in self.names:
                 self.names[dst] = self.names.pop(src)
                 self.dir_pending.append((self._new_gid(), ('rename', src, dst)))
@@ -365,7 +366,7 @@ class Model:
             raise TraceError('UNKNOWN_EVENT:' + kind)
 
     def _ino(self, path):
-        name = os.path.basename(path)
+        name = posixpath.basename(path)
         if name not in self.names:
             raise TraceError('IO_ON_UNKNOWN_FILE')
         return self.names[name]
