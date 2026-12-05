@@ -224,7 +224,7 @@ GCC-Build mit `fcntl.F_SEAL_*`), Linux 6.18.
 
 ## Was W31 NICHT belegt
 
-- **Stromausfall.** Getestet ist der Prozessabsturz (SIGKILL; seit W31.1 an jeder SQL-Anweisung,
+- **Stromausfall.** (Seit W32 in Software exploriert: `docs/W32_POWER_LOSS_CRASH_STATES.md`; echte Hardware bleibt offen.) Getestet ist der Prozessabsturz (SIGKILL; seit W31.1 an jeder SQL-Anweisung,
   dazu abgeschnittene WAL-Dateien, siehe Abschnitt W31.1). Die Dauerhaftigkeit bei
   Stromausfall folgt aus `synchronous=FULL` im WAL-Modus laut SQLite-Dokumentation, nicht aus
   einem eigenen Versuch (kein Power-Cut-Rig, Dateisystem- und Laufwerks-Cache ungeprüft).

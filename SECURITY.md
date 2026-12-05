@@ -8,7 +8,7 @@ it to protect real data or systems.
 
 | Version | Supported |
 |---|---|
-| `main` (current wave W31, 0.31.0) | Best effort: reports are read and triaged |
+| `main` (current wave W32, 0.32.0) | Best effort: reports are read and triaged |
 | older waves / commits | No |
 
 ## Reporting a vulnerability
