@@ -1,0 +1,320 @@
+{
+ "repo": ".",
+ "test_befehl": [
+  "python",
+  "-m",
+  "pytest"
+ ],
+ "timeout_s": 300,
+ "hinweis": "W31.1: SQLite-Fehler bei BEGIN, Verschachtelung, kaputte Uhr, Schema, state()/close(), Speicherfehler in der Lane, Absturzfenster. Lauf mit tools/dk_runner.py; alle Faelle laufen auf jeder Plattform.",
+ "faelle": [
+  {
+   "name": "W31.1-DK1 BEGIN-Fehler untypisiert (Journal)",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "                code = _begin_refusal_code(self, primary) if stage == 'BEGIN' else None\n",
+   "neu": "                code = None\n",
+   "test": "tests/test_w31_1_journal_faults.py::JournalBegin::test_locked_begin_is_busy_and_not_latched"
+  },
+  {
+   "name": "W31.1-DK2 BEGIN-Fehler untypisiert (Grants)",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "                code = _begin_refusal_code(self, primary) if stage == 'BEGIN' else None\n",
+   "neu": "                code = None\n",
+   "test": "tests/test_w31_1_journal_faults.py::GrantStoreBegin::test_locked_begin_is_busy_and_not_latched"
+  },
+  {
+   "name": "W31.1-DK3 Belegt oder heilbar trotz gescheiterter Bereinigung",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "    if not getattr(store, '_poisoned', False):\n        if _is_busy(primary):",
+   "neu": "    if True:\n        if _is_busy(primary):",
+   "test": "tests/test_w31_1_journal_faults.py::JournalBegin::test_busy_with_failed_cleanup_is_a_storage_fault"
+  },
+  {
+   "name": "W31.1-DK4 Speicherfehler bei BEGIN sperrt nicht",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "    store._poisoned = True\n    return 'JOURNAL_STORAGE_FAULT'",
+   "neu": "    return 'JOURNAL_STORAGE_FAULT'",
+   "test": "tests/test_w31_1_journal_faults.py::JournalBegin::test_stray_transaction_is_rolled_back_and_latches"
+  },
+  {
+   "name": "W31.1-DK5 Abbruch nach BEGIN laesst Transaktion offen (Journal)",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "                _rollback_keep_primary(self, primary, committing=stage == 'COMMIT')\n",
+   "neu": "                if stage != 'BEGIN':\n                    _rollback_keep_primary(self, primary, committing=stage == 'COMMIT')\n",
+   "test": "tests/test_w31_1_journal_faults.py::JournalBegin::test_interrupt_right_after_begin_frees_the_lock"
+  },
+  {
+   "name": "W31.1-DK6 Abbruch nach BEGIN laesst Transaktion offen (Grants)",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "                _rollback_keep_primary(self, primary, committing=stage == 'COMMIT')\n",
+   "neu": "                if stage != 'BEGIN':\n                    _rollback_keep_primary(self, primary, committing=stage == 'COMMIT')\n",
+   "test": "tests/test_w31_1_journal_faults.py::GrantStoreBegin::test_interrupt_right_after_begin_frees_the_lock"
+  },
+  {
+   "name": "W31.1-DK7 Verschachtelter Aufruf nicht erkannt (Journal)",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "            if self._in_tx:\n                # The lock",
+   "neu": "            if False:\n                # The lock",
+   "test": "tests/test_w31_1_journal_faults.py::JournalBegin::test_nested_call_is_refused_and_the_outer_call_survives"
+  },
+  {
+   "name": "W31.1-DK8 Verschachtelter Aufruf nicht erkannt (Grants)",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "            if self._in_tx:\n                # The lock",
+   "neu": "            if False:\n                # The lock",
+   "test": "tests/test_w31_1_journal_faults.py::GrantStoreBegin::test_nested_call_is_refused_and_the_outer_call_survives"
+  },
+  {
+   "name": "W31.1-DK9 Merker in_tx bleibt stehen",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "            finally:\n                self._in_tx = False",
+   "neu": "            finally:\n                pass",
+   "test": "tests/test_w31_1_journal_faults.py::JournalBegin::test_nested_call_is_refused_and_the_outer_call_survives"
+  },
+  {
+   "name": "W31.1-DK10 Negative gespeicherte Uhr gilt",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "return type(value) is int and value > 0",
+   "neu": "return type(value) is int",
+   "test": "tests/test_w31_1_journal_faults.py::JournalBegin::test_damaged_stored_clock_latches"
+  },
+  {
+   "name": "W31.1-DK11 Kleinste gueltige Uhr abgelehnt",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "return type(value) is int and value > 0",
+   "neu": "return type(value) is int and value > 1",
+   "test": "tests/test_w31_1_journal_faults.py::JournalBegin::test_smallest_and_equal_stored_clock_are_accepted"
+  },
+  {
+   "name": "W31.1-DK12 Kaputte Uhr sperrt nicht",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "            self._poisoned = True\n            raise ReceiptError('JOURNAL_INVALID_STORED_CLOCK')",
+   "neu": "            raise ReceiptError('JOURNAL_INVALID_STORED_CLOCK')",
+   "test": "tests/test_w31_1_journal_faults.py::JournalBegin::test_damaged_stored_clock_latches"
+  },
+  {
+   "name": "W31.1-DK13 Tabellen ohne Version werden uebernommen",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "if meta is None and not foreign:",
+   "neu": "if meta is None:",
+   "test": "tests/test_w31_1_journal_faults.py::Opening::test_deleted_version_row_is_not_restamped"
+  },
+  {
+   "name": "W31.1-DK14 Fremde Spalten werden uebernommen",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "if columns != _RECEIPT_COLUMNS:",
+   "neu": "if False:",
+   "test": "tests/test_w31_1_journal_faults.py::Opening::test_changed_columns_are_refused"
+  },
+  {
+   "name": "W31.1-DK15 Gesperrtes BEGIN beim Oeffnen nicht OWNER_BUSY",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": " or (isinstance(primary, ReceiptError) and primary.code == 'JOURNAL_BUSY'):",
+   "neu": ":",
+   "test": "tests/test_w31_1_journal_faults.py::Opening::test_busy_begin_while_opening_is_owner_busy"
+  },
+  {
+   "name": "W31.1-DK16 state() nach Sperre liest weiter",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "            if getattr(self, '_poisoned', False):\n                raise ReceiptError('JOURNAL_POISONED')\n            if self._in_tx:\n                raise",
+   "neu": "            if self._in_tx:\n                raise",
+   "test": "tests/test_w31_1_journal_faults.py::LaneFaults::test_uncertain_ack_commit_reports_no_state_and_sends_no_receipt"
+  },
+  {
+   "name": "W31.1-DK17 state() in offener Transaktion",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "            if self._in_tx:\n                raise ReceiptError('JOURNAL_REENTRANT')\n            try:\n                row",
+   "neu": "            try:\n                row",
+   "test": "tests/test_w31_1_journal_faults.py::StateAndClose::test_state_inside_a_transaction_is_refused"
+  },
+  {
+   "name": "W31.1-DK18 state() untypisiert",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "            except sqlite3.Error as exc:\n                # A read changes nothing, so it never latches.\n",
+   "neu": "            except () as exc:\n                # A read changes nothing, so it never latches.\n",
+   "test": "tests/test_w31_1_journal_faults.py::StateAndClose::test_state_errors_are_typed"
+  },
+  {
+   "name": "W31.1-DK19 close() untypisiert",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "            except sqlite3.Error as exc:\n                raise ReceiptError('JOURNAL_CLOSE_FAILED')",
+   "neu": "            except () as exc:\n                raise ReceiptError('JOURNAL_CLOSE_FAILED')",
+   "test": "tests/test_w31_1_journal_faults.py::StateAndClose::test_close_failure_is_typed"
+  },
+  {
+   "name": "W31.1-DK20 with-Block: close() verdeckt den Hauptfehler",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "            if exc is None:\n                raise\n",
+   "neu": "            raise\n",
+   "test": "tests/test_w31_1_journal_faults.py::StateAndClose::test_with_block_keeps_the_body_error"
+  },
+  {
+   "name": "W31.1-DK21 with-Block: close()-Fehler verschluckt",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "            if exc is None:\n                raise\n",
+   "neu": "            if exc is None:\n                return\n",
+   "test": "tests/test_w31_1_journal_faults.py::StateAndClose::test_with_block_reports_a_close_failure"
+  },
+  {
+   "name": "W31.1-DK22 Lane: reserve() untypisiert",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "_journal_call(journal.reserve, peer.subject, rid)",
+   "neu": "journal.reserve(peer.subject, rid)",
+   "test": "tests/test_w31_1_journal_faults.py::LaneFaults::test_storage_fault_in_reserve_is_denied_before_dispatch"
+  },
+  {
+   "name": "W31.1-DK23 Lane: respond() untypisiert",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "_journal_call(journal.respond, peer.subject, rid, response_digest(payload))",
+   "neu": "journal.respond(peer.subject, rid, response_digest(payload))",
+   "test": "tests/test_w31_1_journal_faults.py::LaneFaults::test_storage_fault_in_respond_sends_no_byte"
+  },
+  {
+   "name": "W31.1-DK24 Lane: unacknowledged() untypisiert",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "_journal_call(journal.unacknowledged, subject, rid, reason)",
+   "neu": "journal.unacknowledged(subject, rid, reason)",
+   "test": "tests/test_w31_1_journal_faults.py::LaneFaults::test_storage_fault_while_closing_a_row_leaves_it_open"
+  },
+  {
+   "name": "W31.1-DK25 Server: close() verdeckt Hauptfehler",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "                except ReceiptError as exc:\n                    # Neither",
+   "neu": "                except () as exc:\n                    # Neither",
+   "test": "tests/test_w31_1_journal_faults.py::SupervisorClose::test_close_failure_keeps_the_primary_error_and_removes_the_socket"
+  },
+  {
+   "name": "W31.1-DK26 Absturz: Antwort vor dem Festschreiben",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "        _journal_call(journal.respond, peer.subject, rid, response_digest(payload))\n    except (ReceiptError, ValueError):\n        return _close_open(journal, peer.subject, rid, 'DISPATCH_FAILED')\n    try:\n        conn.sendall(HEADER.pack(len(payload)) + payload)\n    except (ConnectionError, OSError):",
+   "neu": "        conn.sendall(HEADER.pack(len(payload)) + payload)\n        _journal_call(journal.respond, peer.subject, rid, response_digest(payload))\n    except (ReceiptError, ValueError):\n        return _close_open(journal, peer.subject, rid, 'DISPATCH_FAILED')\n    try:\n        pass\n    except (ConnectionError, OSError):",
+   "test": "tests/test_w31_1_crash_windows.py::CrashAtEveryStatement::test_every_crash_point_keeps_the_promises"
+  },
+  {
+   "name": "W31.1-DK27 Absturz: Ausfuehrung vor der Reservierung",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "        _journal_call(journal.reserve, peer.subject, rid)\n",
+   "neu": "        early = broker.handle(raw, peer)\n        broker = type('Early', (), {'handle': lambda self, r, p: early})()\n        _journal_call(journal.reserve, peer.subject, rid)\n",
+   "test": "tests/test_w31_1_crash_windows.py::CrashAtEveryStatement::test_every_crash_point_keeps_the_promises"
+  },
+  {
+   "name": "W31.1-DK28 Absturz: Quittung vor dem Festschreiben",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "        state = journal.acknowledge(peer.subject, rid, ack)\n",
+   "neu": "        early = encode_receipt(rid, 'DELIVERED')\n        conn.sendall(HEADER.pack(len(early)) + early)\n        conn.sendall = lambda data: None\n        state = journal.acknowledge(peer.subject, rid, ack)\n",
+   "test": "tests/test_w31_1_crash_windows.py::CrashAtEveryStatement::test_every_crash_point_keeps_the_promises"
+  },
+  {
+   "name": "W31.1-DK29 Absturz: DELIVERED schon beim Festschreiben der Antwort",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "                            ('RESPONDING', response_sha256, now, subject, request_id))",
+   "neu": "                            ('DELIVERED', response_sha256, now, subject, request_id))",
+   "test": "tests/test_w31_1_crash_windows.py::CrashAtEveryStatement::test_every_crash_point_keeps_the_promises"
+  },
+  {
+   "name": "W31.1-DK30 Dauerhaftigkeit: synchronous=NORMAL",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "            self.db.execute('PRAGMA synchronous=FULL')\n            if self.db.execute('PRAGMA synchronous').fetchone()[0] != 2:",
+   "neu": "            self.db.execute('PRAGMA synchronous=NORMAL')\n            if self.db.execute('PRAGMA synchronous').fetchone()[0] != 1:",
+   "test": "tests/test_w31_1_crash_windows.py::TruncatedWriteAheadLog::test_durability_settings_of_a_live_journal"
+  },
+  {
+   "name": "W31.1-DK31 state(): kurze Sperre als Speicherfehler gemeldet",
+   "datei": "udx_ref/delivery_receipts.py",
+   "alt": "'JOURNAL_BUSY' if _is_busy(exc) else 'JOURNAL_STORAGE_FAULT'",
+   "neu": "'JOURNAL_STORAGE_FAULT'",
+   "test": "tests/test_w31_1_journal_faults.py::StateAndClose::test_a_briefly_locked_state_is_busy_and_not_latched"
+  },
+  {
+   "name": "W31.1-DK32 Lane: typisierte Journal-Ablehnung nicht im Log",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "    except ReceiptError as exc:\n        _log_journal_refusal(exc)\n        raise\n",
+   "neu": "    except ReceiptError:\n        raise\n",
+   "test": "tests/test_w31_1_journal_faults.py::LaneFaults::test_every_journal_refusal_is_logged_and_request_errors_are_not"
+  },
+  {
+   "name": "W31.1-DK33 Lane: jede Ablehnung im Log, auch die des Clients",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "    if exc.code.startswith('JOURNAL_'):\n",
+   "neu": "    if True:\n",
+   "test": "tests/test_w31_1_journal_faults.py::LaneFaults::test_every_journal_refusal_is_logged_and_request_errors_are_not"
+  },
+  {
+   "name": "W31.1-DK34 Lane: Journal-Ablehnung beim ACK nicht im Log",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "        else:\n            _log_journal_refusal(exc)\n",
+   "neu": "",
+   "test": "tests/test_w31_1_journal_faults.py::LaneFaults::test_a_typed_refusal_of_the_ack_is_logged"
+  },
+  {
+   "name": "W31.1-DK35 Server mit gesperrtem Journal laeuft weiter",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "                            if journal.latched:\n",
+   "neu": "                            if False:\n",
+   "test": "tests/test_w31_1_journal_faults.py::SupervisorClose::test_a_latched_journal_ends_the_server_visibly"
+  },
+  {
+   "name": "W31.1-DK36 Server endet schon bei kurzer Sperre",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "                            if journal.latched:\n",
+   "neu": "                            if True:\n",
+   "test": "tests/test_w31_1_journal_faults.py::SupervisorClose::test_a_briefly_locked_journal_does_not_end_the_server"
+  },
+  {
+   "name": "W31.1-DK37 Unklares COMMIT sperrt nicht",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "            store._poisoned = True\n            primary.add_note('JOURNAL_COMMIT_OUTCOME_UNKNOWN')",
+   "neu": "            primary.add_note('JOURNAL_COMMIT_OUTCOME_UNKNOWN')",
+   "test": "tests/test_w31_1_journal_faults.py::LaneFaults::test_raw_commit_error_never_books_a_false_or_second_receipt"
+  },
+  {
+   "name": "W31.1-DK38 Heilbarer BEGIN-Fehler sperrt: fremder Auftrag verliert Quittung",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "        if _is_transient(primary):\n            return 'JOURNAL_STORAGE_FAULT'\n",
+   "neu": "",
+   "test": "tests/test_w31_1_journal_faults.py::LaneFaults::test_a_passing_begin_fault_costs_no_other_request_its_receipt"
+  },
+  {
+   "name": "W31.1-DK39 Heilbarer BEGIN-Fehler sperrt (Grants)",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "        if _is_transient(primary):\n            return 'JOURNAL_STORAGE_FAULT'\n",
+   "neu": "",
+   "test": "tests/test_w31_1_journal_faults.py::GrantStoreBegin::test_error_codes_at_begin"
+  },
+  {
+   "name": "W31.1-DK40 Gescheitertes fsync gilt als heilbar",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": " and code not in _DAMAGE_CODES",
+   "neu": "",
+   "test": "tests/test_w31_1_journal_faults.py::JournalBegin::test_error_codes_at_begin"
+  },
+  {
+   "name": "W31.1-DK41 Jeder BEGIN-Fehler gilt als heilbar",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "(code & 0xff) in _TRANSIENT_CODES and",
+   "neu": "",
+   "test": "tests/test_w31_1_journal_faults.py::LaneFaults::test_a_real_latch_still_stops_every_request"
+  },
+  {
+   "name": "W31.1-DK42 Erweiterter E/A-Code nicht erkannt",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "(code & 0xff) in _TRANSIENT_CODES",
+   "neu": "code in _TRANSIENT_CODES",
+   "test": "tests/test_w31_1_journal_faults.py::JournalBegin::test_error_codes_at_begin"
+  },
+  {
+   "name": "W31.1-DK43 Kaputte Uhr sperrt nicht (Grants)",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "            self._poisoned = True\n            raise GrantDenied('JOURNAL_INVALID_STORED_CLOCK')",
+   "neu": "            raise GrantDenied('JOURNAL_INVALID_STORED_CLOCK')",
+   "test": "tests/test_w31_1_journal_faults.py::GrantStoreBegin::test_damaged_stored_clock_latches"
+  },
+  {
+   "name": "W31.1-DK44 Merker in_tx bleibt stehen (Grants)",
+   "datei": "udx_ref/durable_grants.py",
+   "alt": "            finally:\n                self._in_tx = False",
+   "neu": "            finally:\n                pass",
+   "test": "tests/test_w31_1_journal_faults.py::GrantStoreBegin::test_nested_call_is_refused_and_the_outer_call_survives"
+  }
+ ]
+}

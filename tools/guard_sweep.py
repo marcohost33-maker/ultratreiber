@@ -68,12 +68,22 @@ try:
 finally:
     sys.path.pop(0)
 
-DEFAULT_MODULES = ('udx_ref/core.py', 'udx_ref/credentialed_handoff.py', 'udx_ref/durable_grants.py',
+DEFAULT_MODULES = ('udx_ref/core.py', 'udx_ref/credentialed_handoff.py', 'udx_ref/delivery_receipts.py',
+                   'udx_ref/durable_grants.py',
                    'udx_ref/fd_handoff.py', 'udx_ref/fd_reader.py', 'udx_ref/frame_lease.py',
                    'udx_ref/linux_ipc.py', 'udx_ref/perception.py', 'udx_ref/portal_boundary.py',
                    'udx_ref/portal_request.py', 'udx_ref/preview_gate.py', 'udx_ref/sealed_snapshot.py')
 # Tests of the mutation tooling itself run nested mutation runs; they say nothing about a guard.
-EXCLUDED_TESTS = ('test_w26_dk_runner', 'test_w27_guard_sweep', 'test_w28_guard_sweep_v2')
+# W31.1: the crash-window tests start one process per crash point. They check order and
+# durability, not refusals, and are discriminated by evidence/w31_1_dk_spec.json instead.
+# W32: the power-loss tests trace the whole acknowledged lane under strace (about 25 s per
+# run on ubuntu-latest). tools/w32_crash_states.py imports core, linux_ipc and
+# delivery_receipts, so the test ran with 316 of 515 mutants and pushed the job past its
+# 45-minute limit. It checks persistence after power cuts, not refusals; it is discriminated
+# by evidence/w32_dk_spec.json and the job power-loss-crash-states. Without it the test
+# selection and the inventory are byte-identical to 5575e69 (504 of 515 killed, 11 pinned).
+EXCLUDED_TESTS = ('test_w26_dk_runner', 'test_w27_guard_sweep', 'test_w28_guard_sweep_v2',
+                  'test_w31_1_crash_windows', 'test_w32_crash_states')
 # W28.1 (Codex review on #8): a condition may have side effects, e.g.
 # 'if len(raw) > MAX_STATUS or sock.send(raw) != len(raw)'. Replacing it by a bare
 # literal also removed the send, so positive tests failed and counted as a kill

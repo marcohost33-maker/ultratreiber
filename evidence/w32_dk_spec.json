@@ -1,0 +1,138 @@
+{
+ "repo": ".",
+ "test_befehl": [
+  "python",
+  "-m",
+  "pytest"
+ ],
+ "timeout_s": 600,
+ "hinweis": "W32 Power-Loss-Crash-States: Diskriminierung des Persistenzmodells (fsync, Verzeichnis-fsync, POSIX-Eintraege, Verlust, Torn Writes), des Orakels (Digest, Quittung, integrity_check, unklassifizierte Codes) und der fail-closed Trace-Analyse. DK14 braucht Linux mit strace (CI-Job power-loss-crash-states); ohne strace SKIPPED_ON_PLATFORM.",
+ "faelle": [
+  {
+   "name": "W32-DK1 fsync macht nichts dauerhaft",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "                node = self.inodes[self._ino(ev[1])]\n                node['durable'] = bytearray(_apply_ops(node['durable'], [op for _, op in node['pending']]))\n                node['pending'] = []",
+   "neu": "                node = self.inodes[self._ino(ev[1])]",
+   "test": "tests/test_w32_crash_states.py::PersistenceModel::test_fsync_makes_writes_durable"
+  },
+  {
+   "name": "W32-DK2 Verzeichnis-fsync macht Eintraege nicht dauerhaft",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "            if not self.ignore_dirsync:\n                self.dir_durable = _apply_dir(self.dir_durable, [op for _, op in self.dir_pending])\n                self.dir_pending = []\n        elif kind == 'syncall':",
+   "neu": "            pass\n        elif kind == 'syncall':",
+   "test": "tests/test_w32_crash_states.py::PersistenceModel::test_unlink_and_rename_are_pending_until_directory_fsync"
+  },
+  {
+   "name": "W32-DK3 neue Datei sofort dauerhaft im Verzeichnis (ext4-Annahme statt POSIX)",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "                self.names[name] = ino\n                self.dir_pending.append((self._new_gid(), ('link', name, ino)))",
+   "neu": "                self.names[name] = ino\n                self.dir_durable[name] = ino",
+   "test": "tests/test_w32_crash_states.py::PersistenceModel::test_new_file_needs_a_directory_fsync"
+  },
+  {
+   "name": "W32-DK4 unlink sofort dauerhaft",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "                del self.names[name]\n                self.dir_pending.append((self._new_gid(), ('unlink', name)))",
+   "neu": "                del self.names[name]\n                self.dir_durable.pop(name, None)",
+   "test": "tests/test_w32_crash_states.py::PersistenceModel::test_unlink_and_rename_are_pending_until_directory_fsync"
+  },
+  {
+   "name": "W32-DK5 Stromausfall-Zustand ohne Verlust (lazyfs = alle Writes)",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "        data_choices = [('lazyfs_drop_unsynced', frozenset(), None), ('process_crash', frozenset(gids), None)]",
+   "neu": "        data_choices = [('lazyfs_drop_unsynced', frozenset(gids), None), ('process_crash', frozenset(gids), None)]",
+   "test": "tests/test_w32_crash_states.py::PersistenceModel::test_unsynced_write_is_lost_only_under_power_loss"
+  },
+  {
+   "name": "W32-DK6 keine Torn Writes",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "                for keep in sorted({SECTOR, (len(op[2]) // SECTOR // 2) * SECTOR}):",
+   "neu": "                for keep in ():",
+   "test": "tests/test_w32_crash_states.py::PersistenceModel::test_ordered_prefixes_reordering_and_torn_writes"
+  },
+  {
+   "name": "W32-DK7 Quittung verspricht nichts",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "            out.append(('receipt', rid, obj['receipt']))",
+   "neu": "            pass",
+   "test": "tests/test_w32_crash_states.py::Oracle::test_frames_across_sends_and_kinds"
+  },
+  {
+   "name": "W32-DK8 Digest-Abweichung nicht gemeldet",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "        elif kind == 'responded' and row[1] != value:",
+   "neu": "        elif False:",
+   "test": "tests/test_w32_crash_states.py::Oracle::test_violations"
+  },
+  {
+   "name": "W32-DK9 integrity_check ignoriert",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "    if facts['integrity'] != 'ok':\n        out.append('CORRUPT:' + str(facts['integrity']))",
+   "neu": "    pass",
+   "test": "tests/test_w32_crash_states.py::Oracle::test_violations"
+  },
+  {
+   "name": "W32-DK10 unbekannter Antwortcode still als 'nicht journalisiert' gewertet",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "                raise TraceError('UNCLASSIFIED_RESPONSE:' + str(obj['code']))",
+   "neu": "                continue",
+   "test": "tests/test_w32_crash_states.py::Oracle::test_replay_null_id_and_refusals"
+  },
+  {
+   "name": "W32-DK11 mmap einer Journal-Datei nicht abgewiesen",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "                raise TraceError('UNSUPPORTED_MMAP')",
+   "neu": "                pass",
+   "test": "tests/test_w32_crash_states.py::Normalize::test_fail_closed_on_unsupported_journal_calls"
+  },
+  {
+   "name": "W32-DK12 Teil-Write voll angewendet",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "                data = string_arg(a[1])[:ret]\n                if name == 'pwrite64':",
+   "neu": "                data = string_arg(a[1])\n                if name == 'pwrite64':",
+   "test": "tests/test_w32_crash_states.py::Normalize::test_journal_io_and_sends"
+  },
+  {
+   "name": "W32-DK13 abgeschnittener strace-String still akzeptiert",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "        if token.startswith('\"') and token.endswith('\"...'):\n            raise TraceError('TRUNCATED_STRING')",
+   "neu": "        if token.startswith('\"') and token.endswith('\"...'):\n            return _unhex(token[1:-4])",
+   "test": "tests/test_w32_crash_states.py::Parser::test_refusals"
+  },
+  {
+   "name": "W32-DK14 Anwendungsabsturz nicht getrennt gezaehlt (verdeckt die SQLite-Vorhersage)",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "            label = 'application_crash' if strategy == 'process_crash+dir_volatile' else strategy",
+   "neu": "            label = strategy",
+   "test": "tests/test_w32_crash_states.py::TracedLane::test_synchronous_off_loses_promises_only_on_power_loss"
+  },
+  {
+   "name": "W32-DK15 geteilter Zustand nur in der ersten Strategie gezaehlt (PR #13 Codex P2)",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "            if bad:\n                stat['violating'] += 1\n                if first and len(found) < 50:",
+   "neu": "            if bad and first:\n                stat['violating'] += 1\n                if len(found) < 50:",
+   "test": "tests/test_w32_crash_states.py::Oracle::test_every_category_counts_a_shared_violating_state"
+  },
+  {
+   "name": "W32-DK16 linkat-Ziel nicht geprueft (PR #13 Codex P2)",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "'linkat': lambda: [resolve(a[0], a[1]), resolve(a[2], a[3])]",
+   "neu": "'linkat': lambda: [resolve(a[0], a[1])]",
+   "test": "tests/test_w32_crash_states.py::Normalize::test_fail_closed_on_unsupported_journal_calls"
+  },
+  {
+   "name": "W32-DK17 Bench erntet nicht hochgekommenen Server nicht (PR #13 Codex P2)",
+   "datei": "tools/bench_w31_ack.py",
+   "alt": "        _reap(proc)\n        raise",
+   "neu": "        raise",
+   "test": "tests/test_w31_2_bench_limits.py::StartupCleanup::test_start_reaps_a_server_whose_socket_never_appears"
+  },
+  {
+   "name": "W32-DK18 erster Server nicht in der Aufraeumliste (PR #13 Codex P2)",
+   "datei": "tools/bench_w31_ack.py",
+   "alt": "            procs.append(start(dirs['legacy'], args.requests, None))",
+   "neu": "            start(dirs['legacy'], args.requests, None)",
+   "test": "tests/test_w31_2_bench_limits.py::StartupCleanup::test_failing_second_start_reaps_the_first"
+  }
+ ]
+}

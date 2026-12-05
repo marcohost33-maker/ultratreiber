@@ -85,7 +85,8 @@ jobs:
           evidence/w25_dk_spec.json evidence/w26_dk_spec.json evidence/w26_carryover_dk_spec.json
           evidence/w27_dk_spec.json evidence/w28_dk_spec.json
           evidence/w13_dk_spec.json evidence/w18_dk_spec.json evidence/w24_dk_spec.json
-          evidence/w30_dk_spec.json
+          evidence/w30_dk_spec.json evidence/w31_dk_spec.json evidence/w31_1_dk_spec.json
+          evidence/w31_2_dk_spec.json
           --expect-stale evidence/w13_dk_spec.json=2 --expect-stale evidence/w18_dk_spec.json=1
           --expect-stale evidence/w24_dk_spec.json=1 --expect-stale evidence/w27_dk_spec.json=2
           --json "$RUNNER_TEMP/udx_dk_portable.json"
@@ -121,13 +122,14 @@ jobs:
     # W27: every refusal of the portable runtime is removed (ADMIT) and forced
     # (REFUSE) in turn; a refusal that no test notices in one of the two
     # directions fails this job unless it is pinned with a reason in
-    # evidence/w28_guard_sweep_baseline.json. A pin that no longer survives
+    # evidence/w31_guard_sweep_baseline.json (W31; the W28 file is kept as a record). A pin that no longer survives
     # fails it as well. Linux only: the swept modules are skipped on Windows.
     # W28 (sweep v2): also 'if ...: return <refusal>' and typed except handlers
     # (mutant UNTYPED); import/setUpClass errors are STRUCTURAL, never a kill;
     # EQUIVALENT pins must name an existing witness test. The W27 DK cases
     # GS6/GS8 are re-anchored in w28_dk_spec.json (w27: --expect-stale 2).
-    timeout-minutes: 30
+    # W31.1: 23 min 48 s at bb4b40b (run 46198235757), and W31.1 adds guards and tests.
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -151,7 +153,7 @@ jobs:
         env:
           PYTHONPATH: .
         run: >-
-          python tools/guard_sweep.py --baseline evidence/w28_guard_sweep_baseline.json
+          python tools/guard_sweep.py --baseline evidence/w31_guard_sweep_baseline.json
           --json "$RUNNER_TEMP/udx_guard_sweep.json"
       # actions/upload-artifact, same SHA pin as the other jobs
       - name: Upload sweep result
@@ -355,5 +357,77 @@ jobs:
           path: |
             ${{ runner.temp }}/udx_w25_principals.json
             ${{ runner.temp }}/udx_w25_principals_std.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  power-loss-crash-states:
+    name: power-loss crash states of the receipt journal (ubuntu-latest, strace)
+    runs-on: ubuntu-latest
+    # W32: the real acknowledged lane (ReceiptJournal(exclusive_owner=True) +
+    # serve_connection_acked) runs once under strace; tools/w32_crash_states.py
+    # rebuilds every on-disk state a power cut could leave after each system call
+    # (ALICE method, strict POSIX persistence model as in LazyFS) and checks it
+    # against the frames already sent. Production settings must show no
+    # violation; synchronous=OFF must show violations under power loss and none
+    # under an application crash; the model controls (fsync / directory fsync
+    # ignored) must show violations. The DK spec includes the traced case.
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # actions/setup-python v7.0.0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: strace
+        run: sudo apt-get install -y --no-install-recommends strace && strace -V | head -1
+      - name: W32 tests (unit + traced lane)
+        env:
+          PYTHONPATH: .
+        run: python -m unittest -v tests.test_w32_crash_states
+      - name: Crash states, production settings and model controls (must be clean)
+        env:
+          PYTHONPATH: .
+        run: python tools/w32_crash_states.py --run --model-controls --json "$RUNNER_TEMP/udx_w32_full.json" > /dev/null
+      - name: Crash states, synchronous=OFF control (must fail on power loss only)
+        env:
+          PYTHONPATH: .
+        run: |
+          set +e
+          python tools/w32_crash_states.py --run --synchronous OFF --json "$RUNNER_TEMP/udx_w32_off.json" > /dev/null
+          code=$?
+          set -e
+          test "$code" -eq 1
+          python - "$RUNNER_TEMP/udx_w32_off.json" "$RUNNER_TEMP/udx_w32_full.json" <<'PY'
+          import json, sys
+          off, full = (json.load(open(p)) for p in sys.argv[1:3])
+          o = off['model_strict']
+          assert o['power_loss_violating'] > 0 and o['application_crash_violating'] == 0, o['per_strategy']
+          assert o['per_strategy']['application_crash']['states'] > 0
+          f = full['model_strict']
+          assert (f['power_loss_violating'], f['application_crash_violating']) == (0, 0)
+          assert full['control_ignore_fsync']['power_loss_violating'] > 0
+          assert full['control_ignore_dirsync']['power_loss_violating'] > 0
+          print('W32_CRASH_STATES_OK', f['unique_states'], f['checked_pairs'], o['power_loss_violating'])
+          PY
+      - name: Discriminating mutations (W32)
+        env:
+          PYTHONPATH: .
+        run: python tools/dk_runner.py evidence/w32_dk_spec.json --json "$RUNNER_TEMP/udx_w32_dk.json"
+      # actions/upload-artifact, same SHA pin as the other jobs
+      - name: Upload crash-state reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: udx-w32-crash-states-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/udx_w32_full.json
+            ${{ runner.temp }}/udx_w32_off.json
+            ${{ runner.temp }}/udx_w32_dk.json
           if-no-files-found: warn
           retention-days: 30
