@@ -35,7 +35,11 @@ SOURCE_FILES = (
 EXPECTED_NATIVE_CLASSES = ('WindowsPipeRuntime', 'WindowsPipeFaultInjection')
 EXPECTED_NATIVE_COUNT = 47  # 23 runtime + 24 fault-injection tests pinned to W14
 # W16: bytes pinned to reviewed original W14 test source. Use autocrlf=false in Windows checkout.
-PINNED_NATIVE_TEST_SHA256 = 'd065c35e606530adce04cfd42d4e90ca9797e9491ff1fa21194c1e2ba5d964b9'
+# W29 (deliberate re-pin, CONTRIBUTING; same 47 test IDs): test_squatter_sees_only_identification
+# bounds its synchronous ConnectNamedPipe/ReadFile with _SyncIoWatchdog and asserts the connect;
+# _serve_with_client waits 3 s instead of 10 s for a client that was connected (serve() has
+# closed the instance). 9 guard-sweep mutants hung until the 180 s limit (CI job 137036592802).
+PINNED_NATIVE_TEST_SHA256 = '518872f0286b5561ef7f1fff06816f20948c25c056c432c1b1ee7821b4384e9b'
 # Public prep (replaces the hard ``HEAD == BASELINE_HEAD`` pin, which no commit
 # after the baseline could ever satisfy): the checkout must DESCEND from the
 # audited W14 baseline AND the code under test must be byte-identical to the
