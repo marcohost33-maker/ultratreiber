@@ -167,7 +167,7 @@ class StartupCleanup(unittest.TestCase):
                 raise RuntimeError('journal init failed')
             return first
         with mock.patch.object(bench, 'start', fake_start), mock.patch.object(bench, 'supported', return_value=True), \
-                mock.patch.object(bench.os, 'geteuid', return_value=1000):
+                mock.patch.object(bench.os, 'geteuid', return_value=1000, create=True):   # absent on Windows (CI run 47572094692)
             with self.assertRaisesRegex(RuntimeError, 'journal init failed'):
                 bench.main(['--requests', '20', '--block', '20'])
         self.assertEqual(len(calls), 2)
