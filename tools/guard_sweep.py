@@ -73,7 +73,22 @@ DEFAULT_MODULES = ('udx_ref/core.py', 'udx_ref/credentialed_handoff.py', 'udx_re
                    'udx_ref/linux_ipc.py', 'udx_ref/perception.py', 'udx_ref/portal_boundary.py',
                    'udx_ref/portal_request.py', 'udx_ref/preview_gate.py', 'udx_ref/sealed_snapshot.py')
 # Tests of the mutation tooling itself run nested mutation runs; they say nothing about a guard.
-EXCLUDED_TESTS = ('test_w26_dk_runner', 'test_w27_guard_sweep', 'test_w28_guard_sweep_v2')
+EXCLUDED_TESTS = ('test_w26_dk_runner', 'test_w27_guard_sweep', 'test_w28_guard_sweep_v2',
+                  'test_w29_guard_sweep_attribution')
+# W29 (Codex P1 on #11): source-integrity tests compare the hash of the pinned
+# sources (udx_ref/windows_pipe.py, windows/*) with the reviewed value. Any byte
+# change fails them, so they fail for EVERY mutant of a pinned file (135/135 on
+# the first windows_pipe sweep) whether or not a behavioural test notices the
+# guard; 29 kills rested on them alone. They still run (a stale pin turns the
+# baseline red), but their failures are never attributed as a kill. Exact test
+# ids, no pattern: a new integrity test must be added here deliberately.
+INTEGRITY_ONLY_TESTS = frozenset((
+    'tests.test_w14_acl_static_gate.W14AncestryAndPinTests.test_pinned_sources_match_current_tree',
+    'tests.test_w14_acl_static_gate.W14AncestryAndPinTests.test_source_hash_drift_blocks',
+    # audit() reports the hash drift as a finding, so diagnostic_ok is False for any mutant
+    'tests.test_w14_acl_static_gate.W14PortableGateTests.test_current_structural_contract_never_approves_release',
+    'tests.test_w15_windows_evidence.PublicPrepAncestryAndPinTests.test_pinned_sources_match_current_tree',
+))
 # W28.1 (Codex review on #8): a condition may have side effects, e.g.
 # 'if len(raw) > MAX_STATUS or sock.send(raw) != len(raw)'. Replacing it by a bare
 # literal also removed the send, so positive tests failed and counted as a kill
@@ -251,6 +266,28 @@ def classify(rc, output: str) -> str:
     return 'FAIL_STRUCTURAL'
 
 
+def attributed(rc, output: str) -> tuple:
+    """classify() without INTEGRITY_ONLY_TESTS -> (class, integrity ids that failed).
+
+    A run whose only failures are integrity tests is PASS for the guard: the
+    mutant survived every behavioural test. Mixed runs are classified by the
+    remaining failures alone (FAIL before ERROR, as in classify()).
+    """
+    cls = classify(rc, output)
+    headers = failing_tests(output)
+    integrity = sorted({tid for _, tid, _ in headers if tid in INTEGRITY_ONLY_TESTS})
+    if cls not in ('FAIL_ASSERTION', 'FAIL_ERROR_IN_TEST') or not integrity:
+        return cls, integrity
+    rest = [(kind, tid, structural) for kind, tid, structural in headers if tid not in INTEGRITY_ONLY_TESTS]
+    if not rest:
+        return 'PASS', integrity
+    if any(kind == 'FAIL' and not structural for kind, _, structural in rest):
+        return 'FAIL_ASSERTION', integrity
+    if any(kind == 'ERROR' and not structural for kind, _, structural in rest):
+        return 'FAIL_ERROR_IN_TEST', integrity
+    return 'FAIL_STRUCTURAL', integrity
+
+
 def decide(base: str, mutant: str | None) -> str:
     if base == 'TIMEOUT' or mutant == 'TIMEOUT':
         return 'TIMEOUT'
@@ -357,17 +394,19 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
             try:
                 target.write_bytes(mutate(orig, guard, kind))
                 rc, output = _run(work, tests, timeout_s)
-                mutant = classify(rc, output)
+                mutant, integrity = attributed(rc, output)
                 rec.update(mutant=mutant, verdict=decide(base, mutant))
+                if integrity:
+                    rec['integrity_failing'] = integrity          # recorded, never a kill (W29)
                 if rec['verdict'] in ('KILLED', 'STRUCTURAL'):
                     rec['kill_mode'] = {'FAIL_ASSERTION': 'ASSERTION',
                                         'FAIL_ERROR_IN_TEST': 'ERROR_IN_TEST'}.get(mutant, 'STRUCTURAL')
                     rec['failing'] = sorted({tid for kind_, tid, structural in failing_tests(output)
-                                             if not structural})
+                                             if not structural and tid not in INTEGRITY_ONLY_TESTS})
                 if rec['verdict'] == 'KILLED' and confirm:
                     # W28.1: a kill must reproduce (Shi, Bell, Marinov, ISSTA 2019): the
                     # failing tests run again, alone, against the same mutant.
-                    again = classify(*_run(work, rec['failing'], timeout_s))
+                    again, _ = attributed(*_run(work, rec['failing'], timeout_s))
                     rec['confirmed'] = again in ('FAIL_ASSERTION', 'FAIL_ERROR_IN_TEST')
                     if not rec['confirmed']:
                         rec['verdict'] = 'UNRELIABLE'
