@@ -71,7 +71,88 @@ def _fd_properties(fd: int, owner_uid: int):
         raise GrantDenied('INVALID_SOURCE_HANDLE') from e
 
 
+def _rollback_keep_primary(store, primary: BaseException, *, committing: bool = False) -> None:
+    """Roll back after ``primary`` without ever replacing it (R6 B1/B2, I1).
+
+    ROLLBACK runs only while a transaction is still open. If the state check or
+    the ROLLBACK itself fails, the transaction state is unknown: the store is
+    poisoned (every later transaction is refused with JOURNAL_POISONED) and its
+    connection is closed, which discards uncommitted changes. The cleanup error
+    is attached to ``primary`` as a note only; ``primary`` is re-raised by the
+    caller. Shared by DurableGrantStore and delivery_receipts.ReceiptJournal.
+
+    R13-NR05: ``committing`` means ``primary`` came from COMMIT. If SQLite has
+    then already ended the transaction, whether the COMMIT took effect is not
+    known to this connection (I/O or fsync error after the WAL write): the
+    store is poisoned as well. A COMMIT refused with the transaction still open
+    (e.g. a deferred constraint) is rolled back here and is a known state.
+    """
+    try:
+        if store.db.in_transaction:
+            store.db.execute('ROLLBACK')
+        elif committing:
+            store._poisoned = True
+            primary.add_note('JOURNAL_COMMIT_OUTCOME_UNKNOWN')
+    except BaseException as cleanup:
+        store._poisoned = True
+        primary.add_note(f'JOURNAL_ROLLBACK_FAILED: {type(cleanup).__name__}')
+        try:
+            store.db.close()
+        except BaseException as close_error:
+            primary.add_note(f'JOURNAL_CLOSE_FAILED: {type(close_error).__name__}')
+
+
+def _is_busy(exc) -> bool:
+    """SQLITE_BUSY / SQLITE_LOCKED, including their extended codes."""
+    return (isinstance(exc, sqlite3.Error)
+            and (getattr(exc, 'sqlite_errorcode', 0) & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED))
+
+
+# SQLite result codes at BEGIN that can heal without a restart:
+# NOMEM, INTERRUPT, IOERR, FULL, CANTOPEN, PROTOCOL (including extended codes).
+_TRANSIENT_CODES = frozenset((7, 9, 10, 13, 14, 15))
+# ... but not these IOERR kinds: a failed fsync (FSYNC, DIR_FSYNC) or damaged
+# data (DATA, CORRUPTFS) also questions what was written before.
+_DAMAGE_CODES = frozenset((1034, 1290, 8202, 8458))
+
+
+def _is_transient(exc) -> bool:
+    code = getattr(exc, 'sqlite_errorcode', 0)
+    return (code & 0xff) in _TRANSIENT_CODES and code not in _DAMAGE_CODES
+
+
+def _begin_refusal_code(store, primary: BaseException):
+    """Typed code for a BEGIN that SQLite refused (None: not a SQLite error).
+
+    Call after ``_rollback_keep_primary``. A refused BEGIN has changed no row.
+    A lock held by somebody else (BUSY/LOCKED) is JOURNAL_BUSY, a fault that can
+    go away by itself (``_is_transient``) is JOURNAL_STORAGE_FAULT; in both cases
+    the next call may try again. Latching there would also refuse the ACK of
+    every other request in flight. Everything else (closed, corrupt, a failed
+    fsync, a stray open transaction, a failed clean-up) latches the store:
+    JOURNAL_STORAGE_FAULT now, JOURNAL_POISONED afterwards. Shared by
+    DurableGrantStore and delivery_receipts.ReceiptJournal.
+    """
+    if not isinstance(primary, sqlite3.Error):
+        return None
+    if not getattr(store, '_poisoned', False):
+        if _is_busy(primary):
+            return 'JOURNAL_BUSY'
+        if _is_transient(primary):
+            return 'JOURNAL_STORAGE_FAULT'
+    store._poisoned = True
+    return 'JOURNAL_STORAGE_FAULT'
+
+
+def _valid_stored_clock(value) -> bool:
+    """The stored high-water mark is an exact positive int. A text value raised
+    TypeError, a negative one silently switched the rollback check off."""
+    return type(value) is int and value > 0
+
+
 class DurableGrantStore:
+    _in_tx = False
+
     def __init__(self, db_path: str, *, clock_ns=None):
         self._tx_lock=threading.RLock()
         self.path = _secure_store(db_path)
@@ -96,13 +177,33 @@ class DurableGrantStore:
     def _tx(self):
         # One sqlite connection is shared across threads: never interleave txns.
         with self._tx_lock:
-            self.db.execute('BEGIN IMMEDIATE')
+            if getattr(self, '_poisoned', False):
+                raise GrantDenied('JOURNAL_POISONED')
+            if self._in_tx:
+                # The lock is re-entrant: a callback (clock) of this thread got here.
+                raise GrantDenied('JOURNAL_REENTRANT')
+            stage = 'BEGIN'
             try:
+                self._in_tx = True
+                # Inside the try: an interrupt right after BEGIN must not leave the
+                # transaction (and its write lock) open.
+                self.db.execute('BEGIN IMMEDIATE')
+                stage = 'BODY'
                 yield
+                stage = 'COMMIT'
                 self.db.execute('COMMIT')
-            except BaseException:
-                self.db.execute('ROLLBACK')
+            except BaseException as primary:
+                # R6 B1: the primary error reaches the caller unchanged. SQLite may
+                # already have ended the transaction (trigger RAISE(ROLLBACK), some
+                # I/O and full errors); a blind ROLLBACK then raised "no transaction
+                # is active" and masked the IntegrityError.
+                _rollback_keep_primary(self, primary, committing=stage == 'COMMIT')
+                code = _begin_refusal_code(self, primary) if stage == 'BEGIN' else None
+                if code is not None:
+                    raise GrantDenied(code) from primary
                 raise
+            finally:
+                self._in_tx = False
     def _clock(self):
         now = self._now()
         # W28 (UDX28-02): the journal stores nanoseconds (and now + 300 s) in a
@@ -110,6 +211,9 @@ class DurableGrantStore:
         if type(now) is not int or not 0 < now <= MAX_CLOCK_NS:
             raise GrantDenied('INVALID_CLOCK')
         last = self.db.execute('SELECT high_ns FROM clock_guard WHERE id=1').fetchone()
+        if last is not None and not _valid_stored_clock(last[0]):
+            self._poisoned = True
+            raise GrantDenied('JOURNAL_INVALID_STORED_CLOCK')
         if last is not None and now < last[0]:
             raise GrantDenied('CLOCK_ROLLBACK')
         self.db.execute('INSERT INTO clock_guard(id,high_ns) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET high_ns=excluded.high_ns',(now,))

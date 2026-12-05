@@ -1,0 +1,82 @@
+{
+ "repo": ".",
+ "test_befehl": [
+  "python",
+  "-m",
+  "pytest"
+ ],
+ "timeout_s": 300,
+ "hinweis": "W31.2 (PR #13 Codex P2): der Bench nimmt genau die --requests-Werte an, die die Server-CLI als --max-connections annimmt; Grenze aus einer Quelle (linux_ipc.MAX_BOUNDED_CONNECTIONS). Mutanten-Trio an der Grenze (+1, <= -> <, Richtung) plus Ruecknahme auf ein eigenes Literal, Reihenfolge, alles-annehmen/alles-ablehnen. Lauf mit tools/dk_runner.py; alle Faelle laufen auf jeder Plattform.",
+ "faelle": [
+  {
+   "name": "W31.2-DK1 Bench-Grenze 1000 -> 1001",
+   "datei": "tools/bench_w31_ack.py",
+   "alt": "    return 1 <= block <= requests <= MAX_BOUNDED_CONNECTIONS and requests % block == 0\n",
+   "neu": "    return 1 <= block <= requests <= MAX_BOUNDED_CONNECTIONS + 1 and requests % block == 0\n",
+   "test": "tests/test_w31_2_bench_limits.py::BenchArguments::test_codex_reproduction_is_refused_before_any_server"
+  },
+  {
+   "name": "W31.2-DK2 Bench-Grenze <= -> < (1000 abgelehnt)",
+   "datei": "tools/bench_w31_ack.py",
+   "alt": "    return 1 <= block <= requests <= MAX_BOUNDED_CONNECTIONS and requests % block == 0\n",
+   "neu": "    return 1 <= block <= requests < MAX_BOUNDED_CONNECTIONS and requests % block == 0\n",
+   "test": "tests/test_w31_2_bench_limits.py::BenchArguments::test_positive_control_1000_passes_the_argument_check"
+  },
+  {
+   "name": "W31.2-DK3 Server-Grenze Richtung > -> <",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "    if args.max_connections < 0 or args.max_connections > MAX_BOUNDED_CONNECTIONS:\n",
+   "neu": "    if args.max_connections < 0 or args.max_connections < MAX_BOUNDED_CONNECTIONS:\n",
+   "test": "tests/test_w31_2_bench_limits.py::ServerProcess::test_cli_refuses_1001"
+  },
+  {
+   "name": "W31.2-DK4 Server-Grenze > -> >= (1000 abgelehnt)",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "    if args.max_connections < 0 or args.max_connections > MAX_BOUNDED_CONNECTIONS:\n",
+   "neu": "    if args.max_connections < 0 or args.max_connections >= MAX_BOUNDED_CONNECTIONS:\n",
+   "test": "tests/test_w31_2_bench_limits.py::ServerProcess::test_cli_accepts_1000_then_fails_on_the_missing_directory"
+  },
+  {
+   "name": "W31.2-DK5 Ruecknahme: Bench mit eigenem Literal 10000 (Befund 8937db1)",
+   "datei": "tools/bench_w31_ack.py",
+   "alt": "    return 1 <= block <= requests <= MAX_BOUNDED_CONNECTIONS and requests % block == 0\n",
+   "neu": "    return 1 <= block <= requests <= 10000 and requests % block == 0\n",
+   "test": "tests/test_w31_2_bench_limits.py::SharedBound::test_every_value_the_bench_accepts_the_server_accepts"
+  },
+  {
+   "name": "W31.2-DK6 Server-Konstante 1000 -> 1001",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "MAX_BOUNDED_CONNECTIONS = 1000\n",
+   "neu": "MAX_BOUNDED_CONNECTIONS = 1001\n",
+   "test": "tests/test_w31_2_bench_limits.py::ServerProcess::test_cli_refuses_1001"
+  },
+  {
+   "name": "W31.2-DK7 Argumentpruefung haengt an der Plattform",
+   "datei": "tools/bench_w31_ack.py",
+   "alt": "    if not requests_valid(args.requests, args.block):\n",
+   "neu": "    if supported() and not requests_valid(args.requests, args.block):\n",
+   "test": "tests/test_w31_2_bench_limits.py::BenchArguments::test_refusal_does_not_depend_on_the_platform_check"
+  },
+  {
+   "name": "W31.2-DK8 Server-Untergrenze < 0 -> < -1",
+   "datei": "udx_ref/linux_ipc.py",
+   "alt": "    if args.max_connections < 0 or args.max_connections > MAX_BOUNDED_CONNECTIONS:\n",
+   "neu": "    if args.max_connections < -1 or args.max_connections > MAX_BOUNDED_CONNECTIONS:\n",
+   "test": "tests/test_w31_2_bench_limits.py::SharedBound::test_server_boundary_pair"
+  },
+  {
+   "name": "W31.2-DK9 Bench nimmt alles an",
+   "datei": "tools/bench_w31_ack.py",
+   "alt": "    return 1 <= block <= requests <= MAX_BOUNDED_CONNECTIONS and requests % block == 0\n",
+   "neu": "    return True\n",
+   "test": "tests/test_w31_2_bench_limits.py::BenchArguments::test_codex_reproduction_is_refused_before_any_server"
+  },
+  {
+   "name": "W31.2-DK10 Bench lehnt alles ab",
+   "datei": "tools/bench_w31_ack.py",
+   "alt": "    return 1 <= block <= requests <= MAX_BOUNDED_CONNECTIONS and requests % block == 0\n",
+   "neu": "    return False\n",
+   "test": "tests/test_w31_2_bench_limits.py::BenchArguments::test_positive_control_1000_passes_the_argument_check"
+  }
+ ]
+}
