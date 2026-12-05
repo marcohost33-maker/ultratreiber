@@ -20,9 +20,9 @@ from udx_ref import windows_pipe as wp
 IS_WINDOWS = sys.platform == 'win32'
 if IS_WINDOWS:
     try:                       # 'unittest discover -s tests': the module is already loaded under this name
-        from test_w12_windows_pipe import _SyncIoWatchdog
+        from test_w12_windows_pipe import _SyncIoWatchdog, _serve_with_client
     except ImportError:        # 'python -m unittest tests.test_w29_sync_io_watchdog' (guard sweep)
-        from tests.test_w12_windows_pipe import _SyncIoWatchdog
+        from tests.test_w12_windows_pipe import _SyncIoWatchdog, _serve_with_client
 
 
 def _name() -> str:
@@ -67,6 +67,27 @@ class SyncIoWatchdog(unittest.TestCase):
             self.api.CloseHandle(c)
         self.assertTrue(ok)
         self.assertEqual(dog.cancelled, 0)
+
+
+@unittest.skipUnless(IS_WINDOWS, 'Windows only')
+class ServeWithClientAbort(unittest.TestCase):
+    """Controls for _serve_with_client's early close (W29)."""
+
+    def test_client_that_raised_ends_the_wait_early(self):
+        # The client refuses its own input before CreateFileW; without the early
+        # close the server waits out all 10 s.
+        t0 = time.monotonic()
+        with wp.OneShotPipeServer(_name()) as srv:
+            r, c = _serve_with_client(srv, 10.0, level='bogus')
+        self.assertLess(time.monotonic() - t0, 5.0)
+        self.assertIsNone(c.result)
+        self.assertEqual(r.verdict, 'DENIED')
+
+    def test_connected_client_is_not_cut_short(self):
+        # Positive control: a normal client still completes the handshake.
+        with wp.OneShotPipeServer(_name()) as srv:
+            r, c = _serve_with_client(srv, 5.0)
+        self.assertEqual((r.verdict, c.result.reason, c.result.response), ('PEER_OK', 'OK', b'PEER_OK'))
 
 
 if __name__ == '__main__':
