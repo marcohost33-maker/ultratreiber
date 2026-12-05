@@ -63,13 +63,28 @@ def start(runtime: Path, n: int, journal: Path | None):
         argv += ['--receipt-journal', str(journal)]
     proc = subprocess.Popen(argv, cwd=REPO, env=dict(os.environ, PYTHONPATH=str(REPO)),
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    for _ in range(1000):
-        if (runtime / 'udx.sock').exists():
-            return proc
-        if proc.poll() is not None:
-            raise RuntimeError(proc.stderr.read().decode())
-        time.sleep(0.01)
-    raise RuntimeError('socket did not appear')
+    try:
+        for _ in range(1000):
+            if (runtime / 'udx.sock').exists():
+                return proc
+            if proc.poll() is not None:
+                raise RuntimeError(proc.stderr.read().decode())
+            time.sleep(0.01)
+        raise RuntimeError('socket did not appear')
+    except BaseException:
+        # A server that did not come up is reaped here (PR #13 Codex P2).
+        _reap(proc)
+        raise
+
+
+def _reap(proc):
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
 
 
 def main(argv=None) -> int:
@@ -92,11 +107,14 @@ def main(argv=None) -> int:
         for name in ('legacy', 'acked', 'store'):
             dirs[name] = base / name
             dirs[name].mkdir(mode=0o700)
-        legacy = start(dirs['legacy'], args.requests, None)
-        acked = start(dirs['acked'], args.requests, dirs['store'] / 'receipts.db')
+        procs = []
         lat = {'legacy': [], 'acked': []}
         receipts = {}
         try:
+            # Each server joins the cleanup list as soon as it runs, so a failing
+            # second start still reaps the first (PR #13 Codex P2).
+            procs.append(start(dirs['legacy'], args.requests, None))
+            procs.append(start(dirs['acked'], args.requests, dirs['store'] / 'receipts.db'))
             for block in range(args.requests // args.block):
                 order = ('legacy', 'acked') if block % 2 == 0 else ('acked', 'legacy')
                 for lane in order:
@@ -112,9 +130,8 @@ def main(argv=None) -> int:
                         if result['code'] != 'OK':
                             raise RuntimeError(result)
         finally:
-            for proc in (legacy, acked):
-                proc.terminate()
-                proc.wait(timeout=5)
+            for proc in procs:
+                _reap(proc)
     ms = {k: [v * 1000 for v in vals] for k, vals in lat.items()}
     ratios = [a / b for a, b in zip(ms['acked'], ms['legacy'])]
     out = {

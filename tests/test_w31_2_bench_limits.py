@@ -133,3 +133,51 @@ class ServerProcess(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class StartupCleanup(unittest.TestCase):
+    """PR #13 Codex P2: a server that started must be reaped even when the
+    second start (or its own start-up) fails."""
+
+    class Proc:
+        def __init__(self, alive=True):
+            self.alive, self.calls = alive, []
+
+        def poll(self):
+            return None if self.alive else 0
+
+        def terminate(self):
+            self.calls.append('terminate')
+            self.alive = False
+
+        def wait(self, timeout=None):
+            self.calls.append('wait')
+            return 0
+
+        def kill(self):
+            self.calls.append('kill')
+
+    def test_failing_second_start_reaps_the_first(self):
+        first = self.Proc()
+        calls = []
+
+        def fake_start(runtime, n, journal):
+            calls.append(journal)
+            if journal is not None:
+                raise RuntimeError('journal init failed')
+            return first
+        with mock.patch.object(bench, 'start', fake_start), mock.patch.object(bench, 'supported', return_value=True), \
+                mock.patch.object(bench.os, 'geteuid', return_value=1000):
+            with self.assertRaisesRegex(RuntimeError, 'journal init failed'):
+                bench.main(['--requests', '20', '--block', '20'])
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(first.calls, ['terminate', 'wait'])
+
+    def test_start_reaps_a_server_whose_socket_never_appears(self):
+        proc = self.Proc()
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(bench.subprocess, 'Popen', return_value=proc), \
+                mock.patch.object(bench.time, 'sleep'):
+            with self.assertRaisesRegex(RuntimeError, 'socket did not appear'):
+                bench.start(pathlib.Path(tmp), 1, None)
+        self.assertEqual(proc.calls, ['terminate', 'wait'])

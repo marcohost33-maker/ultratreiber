@@ -128,6 +128,20 @@ class Normalize(unittest.TestCase):
             self.assertEqual(str(cm.exception), code)
         with self.assertRaisesRegex(w.TraceError, 'RELATIVE_PATH'):
             self.ev(line('unlink', f'"{hx(b"rel")}"'))
+        # PR #13 Codex P2: pathname-based mutations were classified as 'other'.
+        cwd = 'AT_FDCWD<' + hx(b'/cwd') + '>'
+        for bad, code in ((line('truncate', f'"{hx(db.encode())}"', '0'), 'UNSUPPORTED_CALL:truncate'),
+                          (line('link', f'"{hx(b"/x/y")}"', f'"{hx(db.encode())}"'), 'UNSUPPORTED_CALL:link'),
+                          (line('link', f'"{hx(db.encode())}"', f'"{hx(b"/x/y")}"'), 'UNSUPPORTED_CALL:link'),
+                          (line('linkat', cwd, f'"{hx(b"/x/y")}"', cwd, f'"{hx(db.encode())}"', '0'),
+                           'UNSUPPORTED_CALL:linkat')):
+            with self.assertRaises(w.TraceError) as cm:
+                self.ev(opened, bad)
+            self.assertEqual(str(cm.exception), code)
+        # positive control: the same calls outside the journal directory pass
+        self.assertEqual(self.ev(opened, line('truncate', f'"{hx(b"/x/y")}"', '0'),
+                                 line('linkat', cwd, f'"{hx(b"/x/y")}"', cwd, f'"{hx(b"/x/z")}"', '0')),
+                         [('open', db, False, False)])
         # an anonymous mmap is not a journal mapping
         self.assertEqual(self.ev(opened, line('mmap', 'NULL', '4096', 'PROT_READ', 'MAP_PRIVATE|MAP_ANONYMOUS', '-1',
                                               '0', ret='0x7f00')), [('open', db, False, False)])
@@ -249,6 +263,17 @@ class Oracle(unittest.TestCase):
                          ['CORRUPT:*** in database main ***'])
         self.assertEqual(w.violations(dict(facts, open_error='SCHEMA_MISMATCH'), [('known', RID, None)]),
                          ['OPEN_FAILED:SCHEMA_MISMATCH'])
+
+    @unittest.skipUnless(os.name == 'posix', 'journal facts need the POSIX journal')
+    def test_every_category_counts_a_shared_violating_state(self):
+        # PR #13 Codex P2: the application-crash state below has the same bytes
+        # as a power-loss state explored first; it must still count as violating.
+        db = f'{STORE}/receipts.db'
+        r = w.explore([('open', db, True, False), ('dirsync',), ('write', db, 0, b'garbage' * 600)], os.geteuid())
+        self.assertGreater(r['per_strategy']['application_crash']['states'], 0)
+        self.assertGreater(r['application_crash_violating'], 0)
+        self.assertGreater(r['power_loss_violating'], 0)
+        self.assertLess(r['checked_pairs'], sum(s['states'] for s in r['per_strategy'].values()))   # still cached
 
     @unittest.skipUnless(os.name == 'posix', 'journal facts need the POSIX journal')
     def test_journal_facts_on_real_bytes(self):

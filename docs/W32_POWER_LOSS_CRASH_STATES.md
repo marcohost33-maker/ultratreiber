@@ -67,10 +67,17 @@ drei unabhängige Läufe identisch, die Exploration ist deterministisch (Seed 32
 | Lauf | Syscall-Ereignisse | Zustände (eindeutig) | geprüfte Paare | Zusagen | Verletzungen Stromausfall | Verletzungen Anwendungsabsturz |
 |---|---:|---:|---:|---:|---:|---:|
 | **`synchronous=FULL` (Produktion)** | 204 | 585 | 599 | 14 | **0** | **0** |
-| Kontrolle `NORMAL` | 178 | 1318 | 2305 | 14 | 1816 | 0 |
-| Kontrolle `OFF` | 172 | 1880 | 3844 | 14 | 3407 | 0 |
-| Kontrolle Modell ohne `fsync` (FULL-Trace) | 204 | 1858 | 3178 | 14 | 2665 | 0 |
-| Kontrolle Modell ohne Verzeichnis-`fsync` (FULL-Trace) | 204 | 667 | 727 | 14 | 123 | 0 |
+| Kontrolle `NORMAL` | 178 | 1318 | 2305 | 14 | 18 360 | 0 |
+| Kontrolle `OFF` | 172 | 1880 | 3844 | 14 | 46 853 | 0 |
+| Kontrolle Modell ohne `fsync` (FULL-Trace) | 204 | 1858 | 3178 | 14 | 55 097 | 0 |
+| Kontrolle Modell ohne Verzeichnis-`fsync` (FULL-Trace) | 204 | 667 | 727 | 14 | 6432 | 0 |
+
+Die Verletzungen zählen jedes Vorkommen über alle Strategien und Absturzpunkte; das Urteil
+wird je Paar (Zustand, Zusagen) einmal berechnet und dann in jeder Strategie gezählt, die das
+Paar erzeugt. Bis zum Codex-Review von PR #13 zählte nur das erste Vorkommen. Damit konnte die
+Anwendungsabsturz-Zeile leer bei 0 stehen, obwohl ihr Zustand verletzend war (Befund reproduziert:
+korrupte Bytes ergaben 0). Korrigiert und neu gemessen: Die Anwendungsabsturz-Zeile enthält 205
+(FULL), 179 (NORMAL) und 173 (OFF) Zustände, alle ohne Verletzung.
 
 Die erste Verletzung unter `NORMAL`/`OFF` ist jeweils `LOST_RESPONDING` direkt nach dem
 gesendeten Antwort-Frame. Die Antwort war beim Client, ihr Receipt aber noch nicht auf der Platte,
@@ -93,7 +100,7 @@ Zustände enthält (sonst wäre die 0 leer, siehe DK14).
   Zustände sind im Modell enthalten und verletzen nichts: SQLite spielt die bereits
   übernommenen Frames erneut ein.
 
-## Diskriminierung (`evidence/w32_dk_spec.json`, 14/14)
+## Diskriminierung (`evidence/w32_dk_spec.json`, 18/18)
 
 Jede tragende Regel des Werkzeugs wird gezielt gebrochen, und ein benannter Test muss rot werden:
 
@@ -110,6 +117,14 @@ Der letzte Fall (DK14) **überlebte zuerst**. Ohne die Trennung blieb die
 Anwendungsabsturz-Zählung trivial 0, und der Test prüfte nicht, dass sie befüllt ist. Der Test
 ist verschärft, DK14 ist jetzt getötet. DK14 läuft den echten strace-Pfad und braucht deshalb
 den CI-Job mit strace.
+
+DK15–DK18 stammen aus dem Codex-Review von PR #13 (drei P2-Befunde, alle reproduziert, alle
+behoben, jeweils mit einem Test, der am alten Stand rot ist):
+- pfadbasiertes `truncate`, `link` und `linkat` (auch das Ziel) auf eine Journal-Datei wurde
+  still verworfen, jetzt fail-closed;
+- die Zählung je Strategie bei geteilten Zuständen (siehe oben);
+- `tools/bench_w31_ack.py` erntete einen schon gestarteten Server nicht, wenn der zweite Start
+  scheiterte, und auch keinen, dessen Socket nie erschien.
 
 ## Tests und CI
 

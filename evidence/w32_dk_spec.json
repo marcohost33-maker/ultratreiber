@@ -105,6 +105,34 @@
    "alt": "            label = 'application_crash' if strategy == 'process_crash+dir_volatile' else strategy",
    "neu": "            label = strategy",
    "test": "tests/test_w32_crash_states.py::TracedLane::test_synchronous_off_loses_promises_only_on_power_loss"
+  },
+  {
+   "name": "W32-DK15 geteilter Zustand nur in der ersten Strategie gezaehlt (PR #13 Codex P2)",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "            if bad:\n                stat['violating'] += 1\n                if first and len(found) < 50:",
+   "neu": "            if bad and first:\n                stat['violating'] += 1\n                if len(found) < 50:",
+   "test": "tests/test_w32_crash_states.py::Oracle::test_every_category_counts_a_shared_violating_state"
+  },
+  {
+   "name": "W32-DK16 linkat-Ziel nicht geprueft (PR #13 Codex P2)",
+   "datei": "tools/w32_crash_states.py",
+   "alt": "'linkat': lambda: [resolve(a[0], a[1]), resolve(a[2], a[3])]",
+   "neu": "'linkat': lambda: [resolve(a[0], a[1])]",
+   "test": "tests/test_w32_crash_states.py::Normalize::test_fail_closed_on_unsupported_journal_calls"
+  },
+  {
+   "name": "W32-DK17 Bench erntet nicht hochgekommenen Server nicht (PR #13 Codex P2)",
+   "datei": "tools/bench_w31_ack.py",
+   "alt": "        _reap(proc)\n        raise",
+   "neu": "        raise",
+   "test": "tests/test_w31_2_bench_limits.py::StartupCleanup::test_start_reaps_a_server_whose_socket_never_appears"
+  },
+  {
+   "name": "W32-DK18 erster Server nicht in der Aufraeumliste (PR #13 Codex P2)",
+   "datei": "tools/bench_w31_ack.py",
+   "alt": "            procs.append(start(dirs['legacy'], args.requests, None))",
+   "neu": "            start(dirs['legacy'], args.requests, None)",
+   "test": "tests/test_w31_2_bench_limits.py::StartupCleanup::test_failing_second_start_reaps_the_first"
   }
  ]
 }

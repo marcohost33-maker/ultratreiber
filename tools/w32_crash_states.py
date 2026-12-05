@@ -278,15 +278,17 @@ def normalize(calls: list, store: str) -> list:
         elif name == 'mmap':
             if len(a) > 4 and fds.get(fd_arg(a[4])[0], ('other',))[0] == 'file':
                 raise TraceError('UNSUPPORTED_MMAP')
-        elif name in ('writev', 'pwritev', 'pwritev2', 'truncate', 'link', 'linkat', 'sync_file_range'):
-            touched = [t for t in a if t.startswith(('"', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'))]
-            for t in touched[:1]:
-                try:
-                    k = fds.get(fd_arg(t)[0], ('other',))[0]
-                except TraceError:
-                    k = 'other'
-                if k in ('file', 'dir'):
-                    raise TraceError('UNSUPPORTED_CALL:' + name)
+        elif name in ('writev', 'pwritev', 'pwritev2', 'sync_file_range'):
+            if fds.get(fd_arg(a[0])[0], ('other',))[0] in ('file', 'dir'):
+                raise TraceError('UNSUPPORTED_CALL:' + name)
+        elif name in ('truncate', 'link', 'linkat'):
+            # Pathname based (PR #13 Codex P2): resolve every path argument,
+            # including the linkat destination; never let them pass as "other".
+            paths = {'truncate': lambda: [resolve(None, a[0])],
+                     'link': lambda: [resolve(None, a[0]), resolve(None, a[1])],
+                     'linkat': lambda: [resolve(a[0], a[1]), resolve(a[2], a[3])]}[name]()
+            if any(journal_path(p) for p in paths):
+                raise TraceError('UNSUPPORTED_CALL:' + name)
     return events
 
 
@@ -529,7 +531,7 @@ def explore(events: list, subject_uid: int, *, ignore_fsync=False, ignore_dirsyn
     model = Model(ignore_fsync=ignore_fsync, ignore_dirsync=ignore_dirsync)
     rng = random.Random(seed)
     streams, promises = {}, []
-    cache, seen_pairs = {}, set()
+    cache, verdicts = {}, {}
     per_strategy, found = {}, []
     points = 0
     for index in range(-1, len(events)):
@@ -550,22 +552,26 @@ def explore(events: list, subject_uid: int, *, ignore_fsync=False, ignore_dirsyn
             label = 'application_crash' if strategy == 'process_crash+dir_volatile' else strategy
             stat = per_strategy.setdefault(label, {'states': 0, 'violating': 0})
             stat['states'] += 1
-            if (skey, pkey) in seen_pairs:
-                continue
-            seen_pairs.add((skey, pkey))
-            if skey not in cache:
-                cache[skey] = journal_facts(files, subject_uid)
-            bad = violations(cache[skey], promises)
+            # The verdict is cached per (state, promises) pair, but counted for
+            # every strategy that produces the pair: an application-crash state
+            # first met under a power-loss strategy must still count as a
+            # violating application crash (PR #13 Codex P2).
+            first = (skey, pkey) not in verdicts
+            if first:
+                if skey not in cache:
+                    cache[skey] = journal_facts(files, subject_uid)
+                verdicts[(skey, pkey)] = violations(cache[skey], promises)
+            bad = verdicts[(skey, pkey)]
             if bad:
                 stat['violating'] += 1
-                if len(found) < 50:
+                if first and len(found) < 50:
                     found.append({'after_event': index, 'event': events[index][0] if index >= 0 else None,
                                   'strategy': strategy, 'violations': bad[:5]})
     power_loss = {k: v for k, v in per_strategy.items() if k != 'application_crash'}
     return {'events': len(events), 'crash_points': points, 'unique_states': len(cache),
             'power_loss_violating': sum(s['violating'] for s in power_loss.values()),
             'application_crash_violating': per_strategy.get('application_crash', {}).get('violating', 0),
-            'checked_pairs': len(seen_pairs), 'promises': len(promises), 'per_strategy': per_strategy,
+            'checked_pairs': len(verdicts), 'promises': len(promises), 'per_strategy': per_strategy,
             'violating_pairs': sum(s['violating'] for s in per_strategy.values()), 'examples': found,
             'event_kinds': {k: sum(1 for e in events if e[0] == k) for k in sorted({e[0] for e in events})}}
 
