@@ -290,6 +290,26 @@ class ClientRefusals(unittest.TestCase):
             _r, c = _serve_with_client(srv, 2.0, api=api, response_timeout_s=1.0)
         self.assertEqual((c.result.reason, c.result.winerror), ('WRITE_FAILED', wp.ERROR_BROKEN_PIPE))
 
+    def test_read_failure_is_typed(self):                        # line 1246 (ADMIT)
+        # The server reads the ping, then refuses (impersonation fails) and
+        # closes without a response. The client's read fails on the broken pipe
+        # and must say so at once. The ADMIT mutant ignores the failed read and
+        # spins on the broken pipe; it was only noticed indirectly (no result
+        # after the join), and its spinning threads pushed the sweep run past
+        # 180 s on windows-latest (CI run 47578505908). This checks the typed
+        # result itself; test_w12's deadline guard stops the spinner.
+        api = wp.WinApi()
+        api.ImpersonateNamedPipeClient = _fail(wp.ERROR_ACCESS_DENIED)
+        with wp.OneShotPipeServer(_name(), api=api) as srv:
+            r, c = _serve_with_client(srv, 2.0, response_timeout_s=2.0)
+        self.assertEqual(r.verdict, 'DENIED')
+        self.assertFalse(c.is_alive(), 'client still running after the server closed')
+        self.assertIsNotNone(c.result)
+        self.assertEqual((c.result.reason, c.result.response, c.result.sent), ('READ_FAILED', b'', True))
+        # 233 ERROR_PIPE_NOT_CONNECTED once the server disconnected the instance
+        # (measured), 109 ERROR_BROKEN_PIPE if it is already closed.
+        self.assertIn(c.result.winerror, (wp.ERROR_BROKEN_PIPE, 233))
+
     def test_write_timeout_is_typed(self):                       # line 1233 (UNTYPED)
         real = wp._overlapped_io
         box = {}
