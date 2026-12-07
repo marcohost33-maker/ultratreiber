@@ -155,6 +155,7 @@ class ClientDeadlineGuard(unittest.TestCase):
         before = len(CLIENT_DEADLINE_GUARD.stopped)
         with wp.OneShotPipeServer(_name()) as srv:
             r, c = _serve_with_client(srv, 3.0, api=api)
+        c.join(5)                                     # the stop is raised, not awaited
         self.assertEqual(r.verdict, 'PEER_OK')
         self.assertFalse(c.is_alive())
         self.assertTrue(c.stopped_by_guard)

@@ -308,8 +308,8 @@ def _serve_with_client(srv, deadline, *client_args, **client_kwargs):
                          and (c.result is None or c.result.reason in _NEVER_OPENED)):
         r = srv.serve(deadline)
     c.join(_client_grace(r))
-    if c.is_alive() and CLIENT_DEADLINE_GUARD is not None and CLIENT_DEADLINE_GUARD.stop_client(c):
-        c.join(_ClientDeadlineGuard.GRACE_S + 1.0)   # W29: no spinner outlives its test
+    if c.is_alive() and CLIENT_DEADLINE_GUARD is not None:
+        CLIENT_DEADLINE_GUARD.stop_client(c)         # W29: no spinner outlives its test (not awaited)
     return r, c
 
 

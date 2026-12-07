@@ -176,6 +176,12 @@ jobs:
     # evidence/w29_windows_guard_sweep_baseline.json. The swept source stays
     # byte-identical in the checkout (mutations happen in private copies only),
     # so the pinned-source checks of the native lane are unaffected.
+    # --timeout 420 (per test run; the 180 s default is calibrated for the Linux
+    # sweep): the denial tests wait a fixed grace for a client that never answers,
+    # so a run against a client mutant is slow but still a kill. ADMIT
+    # client_ping READ_FAILED took 122-137 s on a laptop (one lane) and passed
+    # 180 s on windows-latest with four lanes (run 47578505908, TIMEOUT). A
+    # timeout is still never a kill; only the budget changed.
     timeout-minutes: 120
     defaults:
       run:
@@ -197,7 +203,7 @@ jobs:
           PYTHONPATH: .
         run: >-
           python tools/guard_sweep.py udx_ref/windows_pipe.py
-          --baseline evidence/w29_windows_guard_sweep_baseline.json --jobs 4
+          --baseline evidence/w29_windows_guard_sweep_baseline.json --jobs 4 --timeout 420
           --json "$RUNNER_TEMP/udx_windows_guard_sweep.json"
       # actions/upload-artifact, same SHA pin as the other jobs
       - name: Upload sweep result

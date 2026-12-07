@@ -45,7 +45,7 @@ EXPECTED_NATIVE_COUNT = 47  # 23 runtime + 24 fault-injection tests pinned to W1
 # client_ping that outlives its own deadlines, and _serve_with_client stops a client that
 # outlived _client_grace. The ADMIT mutant of client_ping READ_FAILED spun on the broken pipe
 # in every denial test and pushed the run past 180 s (CI run 47578505908, TIMEOUT).
-PINNED_NATIVE_TEST_SHA256 = '3539030a3fd90d1eae597812b02bd564ed96b14b95a7c3efbde670de5892148b'
+PINNED_NATIVE_TEST_SHA256 = '7f69b23382bb34b37d4a0b0836b2926dc06bffcb97c07a77a206bd0ab513716e'
 # Public prep (replaces the hard ``HEAD == BASELINE_HEAD`` pin, which no commit
 # after the baseline could ever satisfy): the checkout must DESCEND from the
 # audited W14 baseline AND the code under test must be byte-identical to the
