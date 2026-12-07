@@ -177,8 +177,10 @@ class ClientDeadlineGuard(unittest.TestCase):
         before = len(CLIENT_DEADLINE_GUARD.stopped)
         with wp.OneShotPipeServer(_name()) as srv:
             r, c = _serve_with_client(srv, 5.0, api=api)
+        self.assertEqual(CLIENT_DEADLINE_GUARD.stopped[before:], [])     # recorded before the stop lands
+        c.join(5)
+        self.assertIsNotNone(c.result)
         self.assertEqual((r.verdict, c.result.reason, c.stopped_by_guard), ('PEER_OK', 'OK', False))
-        self.assertEqual(CLIENT_DEADLINE_GUARD.stopped[before:], [])
 
     def test_leaves_a_read_that_times_out_alone(self):
         # Positive control at the edge: the server answers 1.6 s late, the
