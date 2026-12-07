@@ -184,15 +184,18 @@ class ClientDeadlineGuard(unittest.TestCase):
         api.EqualSid = slow_equal
         with wp.OneShotPipeServer(_name(), api=api) as srv:
             box = self._run_client(srv, 5.0, response_timeout_s=1.0)
+        self.assertNotIn('stopped', box)
         self.assertEqual(box['r'].reason, 'READ_TIMEOUT')
         self.assertEqual(guard.stopped, [])
 
     def test_leaves_a_silent_hold_alone(self):
         # Positive control for the open/hold bound: a short connect budget and a
-        # hold that outlasts it; the client ends on its own.
+        # hold that outlasts it by more than grace + margin; the client ends on
+        # its own, and only a bound that counts the hold lets it.
         guard = self._guard()
         with wp.OneShotPipeServer(_name()) as srv:
-            box = self._run_client(srv, 0.5, send=False, hold_s=1.0, connect_timeout_s=0.3)
+            box = self._run_client(srv, 0.5, send=False, hold_s=2.0, connect_timeout_s=0.3)
+        self.assertNotIn('stopped', box)
         self.assertEqual(box['r'].reason, 'SILENT_HOLD')
         self.assertEqual(guard.stopped, [])
 
