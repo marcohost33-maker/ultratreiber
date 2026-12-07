@@ -163,10 +163,20 @@ class ClientDeadlineGuard(unittest.TestCase):
         # Stopped by the grace path, not by the polling bound.
         self.assertEqual([rec for _ident, rec in CLIENT_DEADLINE_GUARD.stopped[before:]], ['grace'])
 
-    def test_serve_with_client_leaves_a_finished_client_alone(self):
+    def test_serve_with_client_leaves_a_client_within_its_grace_alone(self):
+        # The client is still busy after serve() returned and ends within its
+        # grace: it must not be stopped. serve() returns once the client closed
+        # the pipe; the client's last call after that is LocalFree, slowed here.
+        api = wp.WinApi()
+        real_free = api.LocalFree
+
+        def slow_free(p):
+            time.sleep(0.5)
+            return real_free(p)
+        api.LocalFree = slow_free
         before = len(CLIENT_DEADLINE_GUARD.stopped)
         with wp.OneShotPipeServer(_name()) as srv:
-            r, c = _serve_with_client(srv, 5.0)
+            r, c = _serve_with_client(srv, 5.0, api=api)
         self.assertEqual((r.verdict, c.result.reason, c.stopped_by_guard), ('PEER_OK', 'OK', False))
         self.assertEqual(CLIENT_DEADLINE_GUARD.stopped[before:], [])
 
