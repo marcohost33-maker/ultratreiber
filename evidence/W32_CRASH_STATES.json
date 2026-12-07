@@ -1,0 +1,533 @@
+{
+ "accounting": "Since the PR #13 Codex review (2026-12-05): a verdict is cached per (state, promises) pair but counted for every strategy that produces the pair; before, a pair met first under one strategy was not counted under later ones (application_crash could stay 0 vacuously).",
+ "environment": {
+  "kernel": "6.18.44-fc-v1252",
+  "note": "local container, Linux, uid 0 for the traced server (journal and lane behave the same for any uid); evidence level E2 local; CI job power-loss-crash-states repeats it",
+  "strace": "strace -- version 6.8"
+ },
+ "persistence_model": "strict POSIX: data durable only up to fsync/fdatasync of the file; directory entries only after fsync of the directory; unsynced writes explored as dropped, ordered prefix, seeded random subset (8 per point) and 512-byte torn write; directory changes as durable, prefix, volatile",
+ "runs": {
+  "FULL": {
+   "client_outcomes": [
+    "DELIVERED",
+    "DELIVERED",
+    "DELIVERED",
+    "NOT_JOURNALED",
+    "REPLAY_REJECTED",
+    "DELIVERED"
+   ],
+   "control_ignore_dirsync": {
+    "application_crash_violating": 0,
+    "checked_pairs": 727,
+    "crash_points": 205,
+    "event_kinds": {
+     "dirsync": 3,
+     "fsync": 36,
+     "open": 6,
+     "send": 15,
+     "truncate": 2,
+     "unlink": 3,
+     "write": 139
+    },
+    "events": 204,
+    "first_violations": [
+     {
+      "after_event": 41,
+      "event": "send",
+      "strategy": "lazyfs_drop_unsynced+dir_durable",
+      "violations": [
+       "LOST_RESPONDING:f7c92efe-508d-4f58-972a-d6c4c98aab64"
+      ]
+     },
+     {
+      "after_event": 41,
+      "event": "send",
+      "strategy": "lazyfs_drop_unsynced+dir_prefix",
+      "violations": [
+       "LOST_RESPONDING:f7c92efe-508d-4f58-972a-d6c4c98aab64"
+      ]
+     },
+     {
+      "after_event": 41,
+      "event": "send",
+      "strategy": "lazyfs_drop_unsynced+dir_prefix",
+      "violations": [
+       "LOST_RESPONDING:f7c92efe-508d-4f58-972a-d6c4c98aab64"
+      ]
+     }
+    ],
+    "per_strategy": {
+     "application_crash": {
+      "states": 205,
+      "violating": 0
+     },
+     "lazyfs_drop_unsynced+dir_durable": {
+      "states": 205,
+      "violating": 163
+     },
+     "lazyfs_drop_unsynced+dir_prefix": {
+      "states": 696,
+      "violating": 501
+     },
+     "lazyfs_drop_unsynced+dir_volatile": {
+      "states": 205,
+      "violating": 0
+     },
+     "ordered_prefix+dir_durable": {
+      "states": 284,
+      "violating": 217
+     },
+     "ordered_prefix+dir_prefix": {
+      "states": 974,
+      "violating": 674
+     },
+     "ordered_prefix+dir_volatile": {
+      "states": 284,
+      "violating": 0
+     },
+     "process_crash+dir_durable": {
+      "states": 205,
+      "violating": 163
+     },
+     "process_crash+dir_prefix": {
+      "states": 696,
+      "violating": 488
+     },
+     "reordered_subset+dir_durable": {
+      "states": 856,
+      "violating": 712
+     },
+     "reordered_subset+dir_prefix": {
+      "states": 2984,
+      "violating": 2238
+     },
+     "reordered_subset+dir_volatile": {
+      "states": 856,
+      "violating": 0
+     },
+     "torn_write+dir_durable": {
+      "states": 386,
+      "violating": 306
+     },
+     "torn_write+dir_prefix": {
+      "states": 1330,
+      "violating": 970
+     },
+     "torn_write+dir_volatile": {
+      "states": 386,
+      "violating": 0
+     }
+    },
+    "power_loss_violating": 6432,
+    "promises": 14,
+    "unique_states": 667
+   },
+   "control_ignore_fsync": {
+    "application_crash_violating": 0,
+    "checked_pairs": 3178,
+    "crash_points": 205,
+    "event_kinds": {
+     "dirsync": 3,
+     "fsync": 36,
+     "open": 6,
+     "send": 15,
+     "truncate": 2,
+     "unlink": 3,
+     "write": 139
+    },
+    "events": 204,
+    "first_violations": [
+     {
+      "after_event": 41,
+      "event": "send",
+      "strategy": "lazyfs_drop_unsynced+dir_durable",
+      "violations": [
+       "LOST_RESPONDING:f7c92efe-508d-4f58-972a-d6c4c98aab64"
+      ]
+     },
+     {
+      "after_event": 41,
+      "event": "send",
+      "strategy": "ordered_prefix+dir_durable",
+      "violations": [
+       "LOST_RESPONDING:f7c92efe-508d-4f58-972a-d6c4c98aab64"
+      ]
+     },
+     {
+      "after_event": 41,
+      "event": "send",
+      "strategy": "ordered_prefix+dir_durable",
+      "violations": [
+       "LOST_RESPONDING:f7c92efe-508d-4f58-972a-d6c4c98aab64"
+      ]
+     }
+    ],
+    "per_strategy": {
+     "application_crash": {
+      "states": 205,
+      "violating": 0
+     },
+     "lazyfs_drop_unsynced+dir_durable": {
+      "states": 205,
+      "violating": 163
+     },
+     "lazyfs_drop_unsynced+dir_prefix": {
+      "states": 9,
+      "violating": 3
+     },
+     "lazyfs_drop_unsynced+dir_volatile": {
+      "states": 205,
+      "violating": 163
+     },
+     "ordered_prefix+dir_durable": {
+      "states": 14135,
+      "violating": 12840
+     },
+     "ordered_prefix+dir_prefix": {
+      "states": 325,
+      "violating": 312
+     },
+     "ordered_prefix+dir_volatile": {
+      "states": 14135,
+      "violating": 12891
+     },
+     "process_crash+dir_durable": {
+      "states": 205,
+      "violating": 0
+     },
+     "process_crash+dir_prefix": {
+      "states": 9,
+      "violating": 0
+     },
+     "reordered_subset+dir_durable": {
+      "states": 1584,
+      "violating": 1292
+     },
+     "reordered_subset+dir_prefix": {
+      "states": 48,
+      "violating": 23
+     },
+     "reordered_subset+dir_volatile": {
+      "states": 1584,
+      "violating": 1292
+     },
+     "torn_write+dir_durable": {
+      "states": 14078,
+      "violating": 12858
+     },
+     "torn_write+dir_prefix": {
+      "states": 330,
+      "violating": 324
+     },
+     "torn_write+dir_volatile": {
+      "states": 14078,
+      "violating": 12936
+     }
+    },
+    "power_loss_violating": 55097,
+    "promises": 14,
+    "unique_states": 1858
+   },
+   "model_strict": {
+    "application_crash_violating": 0,
+    "checked_pairs": 599,
+    "crash_points": 205,
+    "event_kinds": {
+     "dirsync": 3,
+     "fsync": 36,
+     "open": 6,
+     "send": 15,
+     "truncate": 2,
+     "unlink": 3,
+     "write": 139
+    },
+    "events": 204,
+    "first_violations": [],
+    "per_strategy": {
+     "application_crash": {
+      "states": 205,
+      "violating": 0
+     },
+     "lazyfs_drop_unsynced+dir_durable": {
+      "states": 205,
+      "violating": 0
+     },
+     "lazyfs_drop_unsynced+dir_prefix": {
+      "states": 9,
+      "violating": 0
+     },
+     "lazyfs_drop_unsynced+dir_volatile": {
+      "states": 205,
+      "violating": 0
+     },
+     "ordered_prefix+dir_durable": {
+      "states": 284,
+      "violating": 0
+     },
+     "ordered_prefix+dir_volatile": {
+      "states": 284,
+      "violating": 0
+     },
+     "process_crash+dir_durable": {
+      "states": 205,
+      "violating": 0
+     },
+     "process_crash+dir_prefix": {
+      "states": 9,
+      "violating": 0
+     },
+     "reordered_subset+dir_durable": {
+      "states": 856,
+      "violating": 0
+     },
+     "reordered_subset+dir_volatile": {
+      "states": 856,
+      "violating": 0
+     },
+     "torn_write+dir_durable": {
+      "states": 386,
+      "violating": 0
+     },
+     "torn_write+dir_volatile": {
+      "states": 386,
+      "violating": 0
+     }
+    },
+    "power_loss_violating": 0,
+    "promises": 14,
+    "unique_states": 585
+   },
+   "python": "3.13.18",
+   "sqlite": "3.45.1",
+   "synchronous": "FULL"
+  },
+  "NORMAL": {
+   "client_outcomes": [
+    "DELIVERED",
+    "DELIVERED",
+    "DELIVERED",
+    "NOT_JOURNALED",
+    "REPLAY_REJECTED",
+    "DELIVERED"
+   ],
+   "model_strict": {
+    "application_crash_violating": 0,
+    "checked_pairs": 2305,
+    "crash_points": 179,
+    "event_kinds": {
+     "dirsync": 3,
+     "fsync": 10,
+     "open": 6,
+     "send": 15,
+     "truncate": 2,
+     "unlink": 3,
+     "write": 139
+    },
+    "events": 178,
+    "first_violations": [
+     {
+      "after_event": 38,
+      "event": "send",
+      "strategy": "lazyfs_drop_unsynced+dir_durable",
+      "violations": [
+       "LOST_RESPONDING:b9d21b2b-3412-44d5-962e-21bfc6ea5c62"
+      ]
+     },
+     {
+      "after_event": 38,
+      "event": "send",
+      "strategy": "ordered_prefix+dir_durable",
+      "violations": [
+       "LOST_RESPONDING:b9d21b2b-3412-44d5-962e-21bfc6ea5c62"
+      ]
+     },
+     {
+      "after_event": 38,
+      "event": "send",
+      "strategy": "ordered_prefix+dir_durable",
+      "violations": [
+       "LOST_RESPONDING:b9d21b2b-3412-44d5-962e-21bfc6ea5c62"
+      ]
+     }
+    ],
+    "per_strategy": {
+     "application_crash": {
+      "states": 179,
+      "violating": 0
+     },
+     "lazyfs_drop_unsynced+dir_durable": {
+      "states": 179,
+      "violating": 106
+     },
+     "lazyfs_drop_unsynced+dir_prefix": {
+      "states": 9,
+      "violating": 0
+     },
+     "lazyfs_drop_unsynced+dir_volatile": {
+      "states": 179,
+      "violating": 106
+     },
+     "ordered_prefix+dir_durable": {
+      "states": 4713,
+      "violating": 4060
+     },
+     "ordered_prefix+dir_volatile": {
+      "states": 4713,
+      "violating": 4060
+     },
+     "process_crash+dir_durable": {
+      "states": 179,
+      "violating": 0
+     },
+     "process_crash+dir_prefix": {
+      "states": 9,
+      "violating": 0
+     },
+     "reordered_subset+dir_durable": {
+      "states": 1168,
+      "violating": 848
+     },
+     "reordered_subset+dir_volatile": {
+      "states": 1168,
+      "violating": 848
+     },
+     "torn_write+dir_durable": {
+      "states": 4830,
+      "violating": 4166
+     },
+     "torn_write+dir_volatile": {
+      "states": 4830,
+      "violating": 4166
+     }
+    },
+    "power_loss_violating": 18360,
+    "promises": 14,
+    "unique_states": 1318
+   },
+   "python": "3.13.18",
+   "sqlite": "3.45.1",
+   "synchronous": "NORMAL"
+  },
+  "OFF": {
+   "client_outcomes": [
+    "DELIVERED",
+    "DELIVERED",
+    "DELIVERED",
+    "NOT_JOURNALED",
+    "REPLAY_REJECTED",
+    "DELIVERED"
+   ],
+   "model_strict": {
+    "application_crash_violating": 0,
+    "checked_pairs": 3844,
+    "crash_points": 173,
+    "event_kinds": {
+     "dirsync": 2,
+     "fsync": 5,
+     "open": 6,
+     "send": 15,
+     "truncate": 2,
+     "unlink": 3,
+     "write": 139
+    },
+    "events": 172,
+    "first_violations": [
+     {
+      "after_event": 38,
+      "event": "send",
+      "strategy": "lazyfs_drop_unsynced+dir_durable",
+      "violations": [
+       "LOST_RESPONDING:06320a1f-ff40-40f5-a54b-13b2d052b1fa"
+      ]
+     },
+     {
+      "after_event": 38,
+      "event": "send",
+      "strategy": "ordered_prefix+dir_durable",
+      "violations": [
+       "LOST_RESPONDING:06320a1f-ff40-40f5-a54b-13b2d052b1fa"
+      ]
+     },
+     {
+      "after_event": 38,
+      "event": "send",
+      "strategy": "ordered_prefix+dir_durable",
+      "violations": [
+       "LOST_RESPONDING:06320a1f-ff40-40f5-a54b-13b2d052b1fa"
+      ]
+     }
+    ],
+    "per_strategy": {
+     "application_crash": {
+      "states": 173,
+      "violating": 0
+     },
+     "lazyfs_drop_unsynced+dir_durable": {
+      "states": 173,
+      "violating": 134
+     },
+     "lazyfs_drop_unsynced+dir_prefix": {
+      "states": 48,
+      "violating": 42
+     },
+     "lazyfs_drop_unsynced+dir_volatile": {
+      "states": 173,
+      "violating": 134
+     },
+     "ordered_prefix+dir_durable": {
+      "states": 9374,
+      "violating": 8575
+     },
+     "ordered_prefix+dir_prefix": {
+      "states": 4582,
+      "violating": 4460
+     },
+     "ordered_prefix+dir_volatile": {
+      "states": 9374,
+      "violating": 8625
+     },
+     "process_crash+dir_durable": {
+      "states": 173,
+      "violating": 26
+     },
+     "process_crash+dir_prefix": {
+      "states": 48,
+      "violating": 22
+     },
+     "reordered_subset+dir_durable": {
+      "states": 1232,
+      "violating": 1072
+     },
+     "reordered_subset+dir_prefix": {
+      "states": 336,
+      "violating": 329
+     },
+     "reordered_subset+dir_volatile": {
+      "states": 1232,
+      "violating": 1064
+     },
+     "torn_write+dir_durable": {
+      "states": 9630,
+      "violating": 8788
+     },
+     "torn_write+dir_prefix": {
+      "states": 4748,
+      "violating": 4658
+     },
+     "torn_write+dir_volatile": {
+      "states": 9630,
+      "violating": 8924
+     }
+    },
+    "power_loss_violating": 46853,
+    "promises": 14,
+    "unique_states": 1880
+   },
+   "python": "3.13.18",
+   "sqlite": "3.45.1",
+   "synchronous": "OFF"
+  }
+ },
+ "tool": "tools/w32_crash_states.py",
+ "wave": "W32"
+}
