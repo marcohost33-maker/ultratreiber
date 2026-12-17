@@ -23,41 +23,51 @@ PIN15 = 'tests.test_w15_windows_evidence.PublicPrepAncestryAndPinTests.test_pinn
 BEHAVIOUR = 'tests.test_w12_windows_pipe.WindowsPipeRuntime.test_sid_mismatch_denied'
 
 
-def run_output(failures=(), errors=(), ran=10):
-    lines = []
-    for tid in failures:
-        lines += ['=' * 70, f'FAIL: {tid.rsplit(".", 1)[1]} ({tid})', '-' * 70, 'AssertionError: x']
-    for tid in errors:
-        lines += ['=' * 70, f'ERROR: {tid.rsplit(".", 1)[1]} ({tid})', '-' * 70, 'RuntimeError: x']
-    parts = ([f'failures={len(failures)}'] if failures else []) + ([f'errors={len(errors)}'] if errors else [])
-    lines += ['-' * 70, f'Ran {ran} tests in 0.1s', '', f'FAILED ({", ".join(parts)})' if parts else 'OK']
-    return '\n'.join(lines) + '\n'
+def _event(tid, outcome):
+    ev = {'key': tid, 'test_id': tid, 'subtest': None, 'outcome': outcome, 'structural': False}
+    if outcome in ('FAIL', 'ERROR'):
+        ev.update(exc_type='builtins.AssertionError' if outcome == 'FAIL' else 'builtins.RuntimeError',
+                  origin='test', site='tests/x.py:1:t', reason='x', fingerprint='f' * 64)
+    return ev
+
+
+def record(failures=(), errors=()):
+    """W29.1: a structured runner record instead of unittest's text output."""
+    tids = [PIN, PIN15, BEHAVIOUR]
+    events = [_event(t, 'FAIL' if t in failures else 'ERROR' if t in errors else 'PASS') for t in tids]
+    return {'schema': gs.guard_sweep_runner.SCHEMA, 'completed': True, 'events': events,
+            'collected': tids, 'tests_run': len(tids)}
+
+
+BASE = gs.index_run(record())
 
 
 class Attribution(unittest.TestCase):
     def test_only_integrity_failures_are_a_survivor(self):
-        out = run_output(failures=(PIN, PIN15))
-        self.assertEqual(gs.classify(1, out), 'FAIL_ASSERTION')          # what the sweep used to count
-        cls, integrity = gs.attributed(1, out)
-        self.assertEqual(cls, 'PASS')
-        self.assertEqual(integrity, sorted((PIN, PIN15)))
-        self.assertEqual(gs.decide('PASS', cls), 'SURVIVED')
+        judged = gs.judge_mutant(BASE, 1, record(failures=(PIN, PIN15)))
+        self.assertEqual(judged['mutant'], 'PASS')
+        self.assertEqual(judged['integrity'], sorted((PIN, PIN15)))
+        self.assertEqual(gs.decide('PASS', judged['mutant']), 'SURVIVED')
 
-    def test_behavioural_failure_still_kills(self):
-        # Negative control of the exclusion: a real behavioural kill stays a kill.
-        cls, integrity = gs.attributed(1, run_output(failures=(PIN, BEHAVIOUR)))
-        self.assertEqual((cls, integrity), ('FAIL_ASSERTION', [PIN]))
-        self.assertEqual(gs.decide('PASS', cls), 'KILLED')
+    def test_behavioural_failure_still_is_a_kill_candidate(self):
+        # Negative control of the exclusion: a real behavioural failure stays a candidate.
+        judged = gs.judge_mutant(BASE, 1, record(failures=(PIN, BEHAVIOUR)))
+        self.assertEqual((judged['mutant'], judged['integrity']), ('CANDIDATE', [PIN]))
+        self.assertEqual([c['test_id'] for c in judged['candidates']], [BEHAVIOUR])
 
     def test_behavioural_error_is_error_in_test(self):
-        cls, _ = gs.attributed(1, run_output(failures=(PIN,), errors=(BEHAVIOUR,)))
-        self.assertEqual(cls, 'FAIL_ERROR_IN_TEST')
+        judged = gs.judge_mutant(BASE, 1, record(failures=(PIN,), errors=(BEHAVIOUR,)))
+        self.assertEqual(judged['mutant'], 'ERROR_IN_TEST')
+        self.assertEqual(gs.decide('PASS', judged['mutant']), 'ERROR_IN_TEST')
 
-    def test_runs_without_integrity_failures_are_unchanged(self):
-        for rc, out in ((0, run_output()), (1, run_output(failures=(BEHAVIOUR,))),
-                        (1, run_output(errors=(BEHAVIOUR,))), (None, ''), (1, 'garbage')):
-            with self.subTest(out=out[:40]):
-                self.assertEqual(gs.attributed(rc, out), (gs.classify(rc, out), []))
+    def test_runs_without_integrity_failures_have_no_integrity_list(self):
+        for kw, want in (({}, 'PASS'), ({'failures': (BEHAVIOUR,)}, 'CANDIDATE'),
+                         ({'errors': (BEHAVIOUR,)}, 'ERROR_IN_TEST')):
+            with self.subTest(kw=kw):
+                judged = gs.judge_mutant(BASE, 1, record(**kw))
+                self.assertEqual((judged['mutant'], judged['integrity']), (want, []))
+        self.assertEqual(gs.judge_mutant(BASE, None, None), {'mutant': 'TIMEOUT'})
+        self.assertEqual(gs.judge_mutant(BASE, 1, None), {'mutant': 'INCOMPLETE'})
 
     def test_every_listed_integrity_test_exists(self):
         # A renamed test would silently drop out of the list and count as a kill again.

@@ -112,27 +112,23 @@ class Mutation(unittest.TestCase):
 
 
 class Verdicts(unittest.TestCase):
-    def test_classify(self):
-        self.assertEqual(gs.classify(0, 'Ran 3 tests in 0.1s\n\nOK\n'), 'PASS')
-        self.assertEqual(gs.classify(1, 'Ran 3 tests\n\nFAILED (failures=1)\n'), 'FAIL_ASSERTION')
-        self.assertEqual(gs.classify(1, 'Ran 3 tests\n\nFAILED (failures=1, errors=2)\n'), 'FAIL_ASSERTION')
-        # W28: an error counts only when a test method raised; see test_w28_guard_sweep_v2.
-        err = 'ERROR: test_a (tests.test_m.T.test_a)\n----\nRan 3 tests\n\nFAILED (errors=2)\n'
-        self.assertEqual(gs.classify(1, err), 'FAIL_ERROR_IN_TEST')
-        self.assertEqual(gs.classify(1, 'Ran 3 tests\n\nFAILED (errors=2)\n'), 'FAIL_STRUCTURAL')
-        self.assertEqual(gs.classify(1, 'Traceback ...'), 'FAIL_STRUCTURAL')
-        self.assertEqual(gs.classify(None, ''), 'TIMEOUT')
-
+    # W29.1: the text classifier is gone; runs are judged from structured records
+    # (tests/test_w29_1_kill_identity.py pins judge_mutant / judge_replay).
     def test_a_timeout_is_never_a_kill_and_a_red_baseline_is_not_a_result(self):
-        self.assertEqual(gs.decide('PASS', 'FAIL_ASSERTION'), 'KILLED')
-        self.assertEqual(gs.decide('PASS', 'FAIL_ERROR_IN_TEST'), 'KILLED')
-        self.assertEqual(gs.decide('PASS', 'FAIL_STRUCTURAL'), 'STRUCTURAL')
+        self.assertEqual(gs.decide('PASS', 'CANDIDATE', 'KILLED'), 'KILLED')
+        self.assertEqual(gs.decide('PASS', 'CANDIDATE', None), 'UNCONFIRMED')
+        self.assertEqual(gs.decide('PASS', 'ERROR_IN_TEST'), 'ERROR_IN_TEST')
+        self.assertEqual(gs.decide('PASS', 'STRUCTURAL'), 'STRUCTURAL')
+        self.assertEqual(gs.decide('PASS', 'INCOMPLETE'), 'STRUCTURAL')
         self.assertEqual(gs.decide('PASS', 'PASS'), 'SURVIVED')
         self.assertEqual(gs.decide('PASS', 'TIMEOUT'), 'TIMEOUT')
-        self.assertEqual(gs.decide('TIMEOUT', 'FAIL_ASSERTION'), 'TIMEOUT')
-        self.assertEqual(gs.decide('FAIL_ASSERTION', 'FAIL_ASSERTION'), 'BASELINE_RED')
+        self.assertEqual(gs.decide('PASS', 'CANDIDATE', 'TIMEOUT'), 'TIMEOUT')
+        self.assertEqual(gs.decide('TIMEOUT', 'CANDIDATE', 'KILLED'), 'TIMEOUT')
+        self.assertEqual(gs.decide('RED', 'CANDIDATE', 'KILLED'), 'BASELINE_RED')
         self.assertEqual(gs.decide('NO_TESTS', None), 'BASELINE_RED')
         self.assertEqual(gs.decide('PASS', None), 'BASELINE_RED')
+        with self.assertRaisesRegex(ValueError, 'MUTANT_CLASS_UNKNOWN'):
+            gs.decide('PASS', 'FAIL_ASSERTION')
 
 
 class Ratchet(unittest.TestCase):
@@ -204,11 +200,24 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(result['modules']['udx_ref/m.py']['baseline'], 'PASS')
         verdicts = {(c['kind'], c['condition']): c['verdict'] for c in result['cases']}
         self.assertEqual(verdicts, {
-            ('ADMIT', 'x < 0'): 'KILLED', ('REFUSE', 'x < 0'): 'KILLED',
-            ('ADMIT', 'x > 100'): 'KILLED', ('REFUSE', 'x > 100'): 'KILLED',
+            ('ADMIT', 'x < 0'): 'KILLED', ('ADMIT', 'x > 100'): 'KILLED',
+            # W29.1: a REFUSE mutant makes the positive control raise E; that is
+            # an ERROR in the test, no assertion witness, so never a kill.
+            ('REFUSE', 'x < 0'): 'ERROR_IN_TEST', ('REFUSE', 'x > 100'): 'ERROR_IN_TEST',
             # FIFTY has no negative test (ADMIT survives); zero_admitted is its positive control.
-            ('ADMIT', 'x == 50'): 'SURVIVED', ('REFUSE', 'x == 50'): 'KILLED',
+            ('ADMIT', 'x == 50'): 'SURVIVED', ('REFUSE', 'x == 50'): 'ERROR_IN_TEST',
         })
+        refuse = [c for c in result['cases'] if c['kind'] == 'REFUSE']
+        # the refusal of the guard itself escaped, reproducibly, from the positive control
+        self.assertEqual({(c['error_matches_guard'], c['error_replay']) for c in refuse}, {(True, 'REPRODUCED')})
+        killed = [c for c in result['cases'] if c['verdict'] == 'KILLED']
+        for c in killed:
+            with self.subTest(c['condition']):
+                self.assertTrue(c['confirmed'])
+                self.assertEqual(c['witnesses'][0]['exc_type'], 'builtins.AssertionError')
+                self.assertEqual(c['witnesses'][0]['origin'], 'test')
+                self.assertRegex(c['mutant_sha256'], '^[0-9a-f]{64}$')
+                self.assertNotEqual(c['mutant_sha256'], c['source_sha256'])
 
 
 if __name__ == '__main__':
