@@ -191,6 +191,18 @@ class PureJudges(unittest.TestCase):
         self.assertEqual(gs.baseline_state(0, rec(ev(T + 'test_a'), modules_loaded={'udx_ref.m': False}),
                                            ['udx_ref.m'], ENV), 'NOT_REACHED')
 
+    def test_pin_class_must_fit_the_verdict(self):
+        pins = {'ADMIT k1': {'class': 'ERROR_ONLY'}, 'ADMIT k2': {'class': 'ERROR_ONLY'},
+                'ADMIT k3': {'class': 'DEFENSE_IN_DEPTH'}, 'ADMIT k4': {'class': 'DEFENSE_IN_DEPTH'}}
+        cases = [{'kind': 'ADMIT', 'key': 'k1', 'verdict': 'ERROR_IN_TEST'},     # fits
+                 {'kind': 'ADMIT', 'key': 'k2', 'verdict': 'UNRELIABLE'},        # error pin hides it
+                 {'kind': 'ADMIT', 'key': 'k3', 'verdict': 'ERROR_IN_TEST'},     # needs ERROR_ONLY
+                 {'kind': 'ADMIT', 'key': 'k4', 'verdict': 'SURVIVED'},          # fits
+                 {'kind': 'ADMIT', 'key': 'k5', 'verdict': 'ERROR_IN_TEST'}]     # unpinned: ratchet's job
+        self.assertEqual(gs.pin_class_mismatches(cases, pins),
+                         ['ADMIT k2: pinned ERROR_ONLY, verdict UNRELIABLE',
+                          'ADMIT k3: pinned DEFENSE_IN_DEPTH, verdict ERROR_IN_TEST'])
+
     def test_unexecuted_witnesses(self):
         pins = {'ADMIT udx_ref/m.py|f|E|abc': {'witness': T + 'test_a'},
                 'ADMIT udx_ref/m.py|f|E|def': {'witness': T + 'test_s'},

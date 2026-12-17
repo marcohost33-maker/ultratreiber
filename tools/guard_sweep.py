@@ -467,6 +467,24 @@ def not_killed(cases) -> set:
     return {f"{c['kind']} {c['key']}" for c in cases if c['verdict'] in NOT_KILLED}
 
 
+def pin_class_mismatches(cases, baseline: dict) -> list:
+    """Pins whose class does not fit the verdict of this run (W29.1, found on its own proof run).
+
+    A pin names a mutant, not a verdict: an ERROR_ONLY pin silently covered the
+    same mutant when it came back UNRELIABLE. ERROR_ONLY is valid only for
+    ERROR_IN_TEST, and ERROR_IN_TEST only under ERROR_ONLY.
+    """
+    out = []
+    for c in cases:
+        ident = f"{c['kind']} {c['key']}"
+        entry = baseline.get(ident)
+        if entry is None or c['verdict'] not in NOT_KILLED:
+            continue
+        if (entry.get('class') == 'ERROR_ONLY') != (c['verdict'] == 'ERROR_IN_TEST'):
+            out.append(f"{ident}: pinned {entry.get('class')}, verdict {c['verdict']}")
+    return sorted(out)
+
+
 def compare(survivors: set, baseline: dict) -> dict:
     """Ratchet (pure): new survivors and stale baseline entries both fail."""
     pinned = set(baseline)
@@ -753,9 +771,13 @@ def main(argv=None) -> int:
     result['unexecuted_witnesses'] = unexecuted
     for item in unexecuted:
         print(f'  UNEXECUTED_WITNESS {item}')
+    mismatched = pin_class_mismatches(result['cases'], baseline)
+    result['pin_class_mismatches'] = mismatched
+    for item in mismatched:
+        print(f'  PIN_CLASS_MISMATCH {item}')
     blocking = [c for c in result['cases'] if c['verdict'] in BLOCKING]
     result['ok'] = not result['new_survivors'] and not result['stale_baseline'] and not blocking \
-        and not witnesses and not unexecuted and bool(result['cases'])
+        and not witnesses and not unexecuted and not mismatched and bool(result['cases'])
     for rel, mod in sorted(result['modules'].items()):
         if mod['baseline'] != 'PASS':
             print(f"  BASELINE {mod['baseline']} {rel}")
