@@ -474,6 +474,16 @@ class ReviewCounterexamplesEndToEnd(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
+    def test_windows_baseline_is_valid_and_its_error_only_pins_carry_an_open_review(self):
+        path = ROOT / 'evidence' / 'w29_windows_guard_sweep_baseline.json'
+        pins = gs.load_baseline(path)
+        self.assertEqual(gs.missing_witnesses(pins, ROOT), [])
+        for ident, entry in pins.items():
+            with self.subTest(ident):
+                self.assertTrue(entry['key'].startswith('udx_ref/windows_pipe.py|'))
+                if entry['class'] == 'ERROR_ONLY':
+                    self.assertTrue(str(entry.get('review', '')).startswith('OPEN'))
+
     def test_this_file_is_not_swept(self):
         self.assertIn('test_w29_1_kill_identity', gs.EXCLUDED_TESTS)
 

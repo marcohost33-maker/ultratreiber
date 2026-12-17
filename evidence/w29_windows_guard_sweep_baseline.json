@@ -5,6 +5,92 @@
  "modules": [
   "udx_ref/windows_pipe.py"
  ],
- "note": "Discovery placeholder: filled from the first windows-latest run.",
- "accepted_survivors": []
+ "note": "W29.1 (K7 on #11): kills need an assertion witness, a green baseline twin, a reproduced fingerprint and a clean control. The ERROR_ONLY pins are the mutants the earlier sweep counted as ERROR_IN_TEST kills; each needs a review (see the review field).",
+ "accepted_survivors": [
+  {
+   "kind": "UNTYPED",
+   "key": "udx_ref/windows_pipe.py|OneShotPipeServer.serve|except:return:CONNECT_TIMEOUT|8059b00f39b6",
+   "class": "ERROR_ONLY",
+   "reason": "W29.1: no assertion witness. 4 test method(s) raised; first _Timeout at udx_ref/windows_pipe.py:728:_overlapped_io in tests.test_w12_windows_pipe.WindowsPipeFaultInjection.test_single_use_and_invalid_override. Error reproduced on re-run: REPRODUCED. Exception is the guard's own: True. Measured on Windows 11 (local), Python 3.14.4. Before W29.1 this counted as a kill (ERROR_IN_TEST).",
+   "review": "OPEN: turn into an assertion kill (test change) or accept"
+  },
+  {
+   "kind": "UNTYPED",
+   "key": "udx_ref/windows_pipe.py|OneShotPipeServer.serve|except:return:READ_TIMEOUT|8059b00f39b6",
+   "class": "ERROR_ONLY",
+   "reason": "W29.1: no assertion witness. 3 test method(s) raised; first _Timeout at udx_ref/windows_pipe.py:728:_overlapped_io in tests.test_w12_windows_pipe.WindowsPipeFaultInjection.test_failed_cancel_does_not_extend_deadline_unbounded. Error reproduced on re-run: REPRODUCED. Exception is the guard's own: True. Measured on Windows 11 (local), Python 3.14.4. Before W29.1 this counted as a kill (ERROR_IN_TEST).",
+   "review": "OPEN: turn into an assertion kill (test change) or accept"
+  },
+  {
+   "kind": "UNTYPED",
+   "key": "udx_ref/windows_pipe.py|OneShotPipeServer.serve|except:return:WRITE_TIMEOUT|8059b00f39b6",
+   "class": "ERROR_ONLY",
+   "reason": "W29.1: no assertion witness. 1 test method(s) raised; first _Timeout at tests/test_w29_guard_survivors.py:240:io in tests.test_w29_guard_survivors.ServerRefusals.test_write_timeout_is_typed. Error reproduced on re-run: REPRODUCED. Exception is the guard's own: True. Measured on Windows 11 (local), Python 3.14.4. Before W29.1 this counted as a kill (ERROR_IN_TEST).",
+   "review": "OPEN: turn into an assertion kill (test change) or accept"
+  },
+  {
+   "kind": "REFUSE",
+   "key": "udx_ref/windows_pipe.py|_overlapped_io|_Timeout|7faccdfdb527",
+   "class": "ERROR_ONLY",
+   "reason": "W29.1: no assertion witness. 1 test method(s) raised; first _Timeout at udx_ref/windows_pipe.py:728:_overlapped_io in tests.test_w29_guard_survivors.OverlappedIo.test_failed_wait_is_an_error_not_a_timeout. Error reproduced on re-run: REPRODUCED. Exception is the guard's own: True. Measured on Windows 11 (local), Python 3.14.4. Before W29.1 this counted as a kill (ERROR_IN_TEST).",
+   "review": "OPEN: turn into an assertion kill (test change) or accept"
+  },
+  {
+   "kind": "ADMIT",
+   "key": "udx_ref/windows_pipe.py|_verify_pipe_owner|return:PIPE_OWNER_FAILED|c1875e97c1e5",
+   "class": "ERROR_ONLY",
+   "reason": "W29.1: no assertion witness. 1 test method(s) raised; first AttributeError at tests/test_w12_windows_pipe.py:561:test_client_owner_query_failure_is_typed in tests.test_w12_windows_pipe.WindowsPipeRuntime.test_client_owner_query_failure_is_typed. Error reproduced on re-run: REPRODUCED. Exception is the guard's own: None. Measured on Windows 11 (local), Python 3.14.4. Before W29.1 this counted as a kill (ERROR_IN_TEST).",
+   "review": "OPEN: turn into an assertion kill (test change) or accept"
+  },
+  {
+   "kind": "UNTYPED",
+   "key": "udx_ref/windows_pipe.py|client_ping|except:return:READ_TIMEOUT|8059b00f39b6",
+   "class": "ERROR_ONLY",
+   "reason": "W29.1: no assertion witness. 2 test method(s) raised; first AttributeError at tests/test_w12_windows_pipe.py:507:test_squatter_sees_only_identification in tests.test_w12_windows_pipe.WindowsPipeRuntime.test_squatter_sees_only_identification. Error reproduced on re-run: REPRODUCED. Exception is the guard's own: False. Measured on Windows 11 (local), Python 3.14.4. Before W29.1 this counted as a kill (ERROR_IN_TEST).",
+   "review": "OPEN: turn into an assertion kill (test change) or accept"
+  },
+  {
+   "kind": "UNTYPED",
+   "key": "udx_ref/windows_pipe.py|client_ping|except:return:WRITE_TIMEOUT|8059b00f39b6",
+   "class": "ERROR_ONLY",
+   "reason": "W29.1: no assertion witness. 1 test method(s) raised; first KeyError at tests/test_w29_guard_survivors.py:330:test_write_timeout_is_typed in tests.test_w29_guard_survivors.ClientRefusals.test_write_timeout_is_typed. Error reproduced on re-run: REPRODUCED. Exception is the guard's own: False. Measured on Windows 11 (local), Python 3.14.4. Before W29.1 this counted as a kill (ERROR_IN_TEST).",
+   "review": "OPEN: turn into an assertion kill (test change) or accept"
+  },
+  {
+   "kind": "ADMIT",
+   "key": "udx_ref/windows_pipe.py|client_ping|return:OPEN_FAILED|b1fbe1471d02",
+   "class": "ERROR_ONLY",
+   "reason": "W29.1: no assertion witness. 2 test method(s) raised; first KeyError at tests/test_w12_windows_pipe.py:800:test_low_integrity_client_cannot_open_pipe in tests.test_w12_windows_pipe.WindowsPipeRuntime.test_low_integrity_client_cannot_open_pipe. Error reproduced on re-run: REPRODUCED. Exception is the guard's own: None. Measured on Windows 11 (local), Python 3.14.4. Before W29.1 this counted as a kill (ERROR_IN_TEST).",
+   "review": "OPEN: turn into an assertion kill (test change) or accept"
+  },
+  {
+   "kind": "ADMIT",
+   "key": "udx_ref/windows_pipe.py|client_sqos_flags|ValueError:INVALID_LEVEL|d7bc947341bf",
+   "class": "ERROR_ONLY",
+   "reason": "W29.1: no assertion witness. 4 test method(s) raised; first KeyError at udx_ref/windows_pipe.py:1050:client_sqos_flags in tests.test_w12_windows_pipe.WindowsPipeRuntime.test_client_cannot_request_impersonation. Error reproduced on re-run: REPRODUCED. Exception is the guard's own: None. Measured on Windows 11 (local), Python 3.14.4. Before W29.1 this counted as a kill (ERROR_IN_TEST).",
+   "review": "OPEN: turn into an assertion kill (test change) or accept"
+  },
+  {
+   "kind": "ADMIT",
+   "key": "udx_ref/windows_pipe.py|current_user_sid|OSError|444e4de2a924",
+   "class": "ERROR_ONLY",
+   "reason": "W29.1: no assertion witness. 1 test method(s) raised; first TypeError at udx_ref/windows_pipe.py:479:_sid_ptr_from_token_user in tests.test_w29_guard_survivors.TokenQueries.test_current_user_sid_token_information_fails. Error reproduced on re-run: REPRODUCED. Exception is the guard's own: None. Measured on Windows 11 (local), Python 3.14.4. Before W29.1 this counted as a kill (ERROR_IN_TEST).",
+   "review": "OPEN: turn into an assertion kill (test change) or accept"
+  },
+  {
+   "kind": "REFUSE",
+   "key": "udx_ref/windows_pipe.py|inspect_dacl|OSError|67d45257d006",
+   "class": "ERROR_ONLY",
+   "reason": "W29.1: no assertion witness. 2 test method(s) raised; first OSError at udx_ref/windows_pipe.py:629:inspect_dacl in tests.test_w12_windows_pipe.WindowsPipeRuntime.test_dacl_exactly_system_and_current_user. Error reproduced on re-run: REPRODUCED. Exception is the guard's own: True. Measured on Windows 11 (local), Python 3.14.4. Before W29.1 this counted as a kill (ERROR_IN_TEST).",
+   "review": "OPEN: turn into an assertion kill (test change) or accept"
+  },
+  {
+   "kind": "ADMIT",
+   "key": "udx_ref/windows_pipe.py|inspect_dacl|OSError|8b351e32e31d",
+   "class": "ERROR_ONLY",
+   "reason": "W29.1: no assertion witness. 1 test method(s) raised; first TypeError at udx_ref/windows_pipe.py:623:inspect_dacl in tests.test_w29_guard_survivors.InspectDacl.test_get_ace_fails. Error reproduced on re-run: REPRODUCED. Exception is the guard's own: None. Measured on Windows 11 (local), Python 3.14.4. Before W29.1 this counted as a kill (ERROR_IN_TEST).",
+   "review": "OPEN: turn into an assertion kill (test change) or accept"
+  }
+ ],
+ "verdict_rule": "W29.1-K7"
 }
