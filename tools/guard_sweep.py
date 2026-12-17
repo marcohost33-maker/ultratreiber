@@ -523,6 +523,8 @@ def _run(work: pathlib.Path, tests: list, timeout_s: float, out: pathlib.Path, e
     """(returncode or None on timeout, runner record or None)."""
     if not tests:
         raise ValueError('EMPTY_SELECTION')          # never hand an empty list to a runner
+    # The worker runs in ``work``: a relative path would be written there and read here.
+    out = pathlib.Path(os.path.abspath(out))
     env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
     env.update(PYTHONPATH='.', PYTHONDONTWRITEBYTECODE='1', PYTHONHASHSEED='0')
     for stale in (out, out.with_name(out.name + '.part')):

@@ -15,6 +15,7 @@ or the pure judges of tools/guard_sweep.py:
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import shutil
 import sys
@@ -305,6 +306,14 @@ class StructuredRunner(unittest.TestCase):
             if 'fingerprint' in e:
                 with self.subTest(key):
                     self.assertEqual(again[key]['fingerprint'], e['fingerprint'])
+
+    def test_relative_record_path_is_read_where_it_was_written(self):
+        # The worker runs in the work copy; a relative path must not split writer and reader.
+        rel = pathlib.Path(os.path.relpath(pathlib.Path(self._tmp.name) / 'rel.json'))
+        rc, record = gs._run(self.repo, ['tests.test_m.T.test_pass'], 60.0, rel)
+        self.assertIsNotNone(record)
+        self.assertEqual((rc, record['tests_run']), (0, 1))
+        self.assertFalse((self.repo / rel).exists())
 
     def test_empty_selection_is_refused(self):
         with self.assertRaisesRegex(ValueError, 'EMPTY_SELECTION'):
