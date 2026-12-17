@@ -53,8 +53,9 @@ def rec(*events, collected=None, completed=True, **extra):
     return r
 
 
+# As the real runner reports it: a green parent test plus one event per green subtest.
 BASE = gs.index_run(rec(ev(T + 'test_a'), ev(T + 'test_b'), ev(T + 'test_s', 'SKIP'),
-                        ev(T + 'test_v (v=1)', test_id=T + 'test_v')))
+                        ev(T + 'test_v'), ev(T + 'test_v (v=1)', test_id=T + 'test_v')))
 
 
 def judge(mutant_record, replay_record, rc=1, rrc=1):
@@ -108,17 +109,23 @@ class PureJudges(unittest.TestCase):
         self.assertEqual(judge(mutant, None), 'UNVERIFIED')
         self.assertEqual(judge(mutant, rec(ev(T + 'test_a', 'FAIL'), completed=False)), 'UNVERIFIED')
 
+    # The negative cases below hand over a re-run that WOULD reproduce: without
+    # it they would end UNVERIFIED for a missing re-run, whatever the rule says.
+
     def test_error_in_test_is_never_a_kill(self):
-        self.assertEqual(judge(rec(ev(T + 'test_a', 'ERROR')), None), 'ERROR_IN_TEST')
+        same = rec(ev(T + 'test_a', 'ERROR'))
+        self.assertEqual(judge(same, same), 'ERROR_IN_TEST')
 
     def test_assertion_raised_by_code_under_test_is_unverified(self):
-        self.assertEqual(judge(rec(ev(T + 'test_a', 'FAIL', origin='code')), None), 'UNVERIFIED')
+        same = rec(ev(T + 'test_a', 'FAIL', origin='code'))
+        self.assertEqual(judge(same, same), 'UNVERIFIED')
 
     def test_failure_without_green_baseline_twin_is_unverified(self):
         for key, tid in ((T + 'test_s', None), (T + 'test_new', None),
-                         (T + 'test_v (v=2)', T + 'test_v')):           # subtest absent in the baseline
+                         (T + 'test_v (v=2)', T + 'test_v')):   # subtest absent, its parent green
             with self.subTest(key):
-                self.assertEqual(judge(rec(ev(key, 'FAIL', test_id=tid)), None), 'UNVERIFIED')
+                same = rec(ev(key, 'FAIL', test_id=tid))
+                self.assertEqual(judge(same, same), 'UNVERIFIED')
 
     def test_subtest_key_binds_the_subtest(self):
         mutant = rec(ev(T + 'test_v (v=1)', 'FAIL', test_id=T + 'test_v'))
@@ -129,15 +136,16 @@ class PureJudges(unittest.TestCase):
                          'UNRELIABLE')
 
     def test_structural_and_integrity_failures_are_not_candidates(self):
-        fixture = ev('setUpClass (tests.test_m.U)', 'ERROR', structural=True)
-        self.assertEqual(judge(rec(fixture), None), 'STRUCTURAL')
+        fixture = rec(ev('setUpClass (tests.test_m.U)', 'FAIL', structural=True))
+        self.assertEqual(judge(fixture, fixture), 'STRUCTURAL')
         pin = next(iter(gs.INTEGRITY_ONLY_TESTS))
         base = gs.index_run(rec(ev(pin)))
         judged = gs.judge_mutant(base, 1, rec(ev(pin, 'FAIL')), ENV)
         self.assertEqual((judged['mutant'], judged['integrity']), ('PASS', [pin]))
 
     def test_xpass_is_unverified(self):
-        self.assertEqual(judge(rec(ev(T + 'test_a', 'XPASS')), None), 'UNVERIFIED')
+        same = rec(ev(T + 'test_a', 'XPASS'))
+        self.assertEqual(judge(same, same), 'UNVERIFIED')
 
     def test_malformed_records_are_no_evidence(self):
         good = ev(T + 'test_a', 'FAIL')
