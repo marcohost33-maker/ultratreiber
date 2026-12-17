@@ -75,6 +75,9 @@ jobs:
       # every still-anchored case must be killed, and the still-relevant stale
       # mutations are re-anchored in w26_carryover_*. W14 (5/5 stale) is fully
       # superseded by the carry-over and not run.
+      # W29.1: the structured kill verdict replaced the text classifier of the
+      # guard sweep; W27-GS3 and W28-DK10/DK14/DK18/DK19 lost their anchors and
+      # are re-anchored in w29_1_dk_spec.json (w27: 3 stale, w28: 4 stale).
       - name: Discriminating mutations (portable DK specs)
         if: matrix.python == '3.13'
         env:
@@ -83,12 +86,13 @@ jobs:
           python tools/dk_runner.py
           evidence/public_prep_dk_spec.json evidence/w16_dk_spec.json evidence/w20_dk_spec.json
           evidence/w25_dk_spec.json evidence/w26_dk_spec.json evidence/w26_carryover_dk_spec.json
-          evidence/w27_dk_spec.json evidence/w28_dk_spec.json
+          evidence/w27_dk_spec.json evidence/w28_dk_spec.json evidence/w29_1_dk_spec.json
           evidence/w13_dk_spec.json evidence/w18_dk_spec.json evidence/w24_dk_spec.json
           evidence/w30_dk_spec.json evidence/w31_dk_spec.json evidence/w31_1_dk_spec.json
           evidence/w31_2_dk_spec.json
           --expect-stale evidence/w13_dk_spec.json=2 --expect-stale evidence/w18_dk_spec.json=1
-          --expect-stale evidence/w24_dk_spec.json=1 --expect-stale evidence/w27_dk_spec.json=2
+          --expect-stale evidence/w24_dk_spec.json=1 --expect-stale evidence/w27_dk_spec.json=3
+          --expect-stale evidence/w28_dk_spec.json=4
           --json "$RUNNER_TEMP/udx_dk_portable.json"
       - name: Discriminating mutations (native Windows DK specs)
         if: runner.os == 'Windows' && matrix.python == '3.13'
