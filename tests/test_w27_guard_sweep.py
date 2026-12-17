@@ -115,7 +115,10 @@ class Verdicts(unittest.TestCase):
     # W29.1: the text classifier is gone; runs are judged from structured records
     # (tests/test_w29_1_kill_identity.py pins judge_mutant / judge_replay).
     def test_a_timeout_is_never_a_kill_and_a_red_baseline_is_not_a_result(self):
-        self.assertEqual(gs.decide('PASS', 'CANDIDATE', 'KILLED'), 'KILLED')
+        self.assertEqual(gs.decide('PASS', 'CANDIDATE', 'KILLED', 'CLEAN'), 'KILLED')
+        self.assertEqual(gs.decide('PASS', 'CANDIDATE', 'KILLED', 'DIRTY'), 'UNVERIFIED')
+        self.assertEqual(gs.decide('PASS', 'CANDIDATE', 'KILLED', 'TIMEOUT'), 'TIMEOUT')
+        self.assertEqual(gs.decide('PASS', 'CANDIDATE', 'KILLED', None), 'UNVERIFIED')
         self.assertEqual(gs.decide('PASS', 'CANDIDATE', None), 'UNCONFIRMED')
         self.assertEqual(gs.decide('PASS', 'ERROR_IN_TEST'), 'ERROR_IN_TEST')
         self.assertEqual(gs.decide('PASS', 'STRUCTURAL'), 'STRUCTURAL')

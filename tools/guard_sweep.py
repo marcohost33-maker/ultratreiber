@@ -35,16 +35,19 @@ one structured event per test and subtest. The invariant:
 
   A mutant is KILLED only if a named test (test id incl. subtest id) fails with
   an assertion raised by the test itself, the baseline had exactly that test
-  green in the same selection, and a re-run of exactly the candidate tests
+  green in the same selection, a re-run of exactly the candidate tests
   reproduces the same failure fingerprint (test id + exception class + origin
-  site + normalized reason). Everything else is never KILLED:
+  site + normalized reason), and a control run of the witness tests on the
+  restored source in the same work copy passes (the failure is the mutant's,
+  not state, a shared resource or a deterministic flake). Everything else is
+  never KILLED:
 
   ``SURVIVED``      no behavioural test failed (integrity-only failures included)
   ``STRUCTURAL``    only import / class or module fixture errors, or no record
   ``ERROR_IN_TEST`` a test method raised, no assertion witness (pin ``ERROR_ONLY``)
   ``UNVERIFIED``    an assertion without a green baseline counterpart, raised by
-                    code under test (``assert`` in production), or a re-run whose
-                    scope differs from the request
+                    code under test (``assert`` in production), a re-run whose
+                    scope differs from the request, or a control that failed
   ``UNRELIABLE``    the re-run did not reproduce any fingerprint
   ``UNCONFIRMED``   ``--no-confirm``: candidates exist, no re-run was made
   ``TIMEOUT`` / ``BASELINE_RED`` block the run.
@@ -400,6 +403,29 @@ def judge_replay(candidates: list, rc, record, env: dict | None = None, outcome:
     return ('KILLED' if witnesses else 'UNRELIABLE'), witnesses
 
 
+def judge_control(witnesses: list, rc, record, env: dict | None = None) -> tuple:
+    """(CLEAN | DIRTY | TIMEOUT, clean witnesses). Pure.
+
+    The control re-runs the witnesses' tests on the RESTORED source in the same
+    work copy right after the re-run. A witness whose key does not PASS there
+    failed for a reason that is not the mutant (state left in the work copy, a
+    machine-wide resource, a deterministic flake): it is dropped. CLEAN needs at
+    least one witness that passes, in a record of exactly the requested tests.
+    """
+    if not witnesses:
+        return 'DIRTY', []
+    if rc is None:
+        return 'TIMEOUT', []
+    idx = index_run(record, env)
+    if idx is None:
+        return 'DIRTY', []
+    requested = {w['test_id'] for w in witnesses}
+    if {ev['test_id'] for ev in idx.values()} != requested or set(record.get('collected') or ()) != requested:
+        return 'DIRTY', []
+    clean = [w for w in witnesses if (idx.get(w['key']) or {}).get('outcome') == 'PASS']
+    return ('CLEAN' if clean else 'DIRTY'), clean
+
+
 def error_matches_guard(guard: dict, kind: str, errors: list) -> bool | None:
     """Review aid for ERROR_IN_TEST: is the escaping exception the guard's own business?
 
@@ -415,9 +441,10 @@ def error_matches_guard(guard: dict, kind: str, errors: list) -> bool | None:
     return None
 
 
-def decide(base: str, mutant: str | None, replay: str | None = None) -> str:
-    """Final verdict from the baseline state, the mutant class and the re-run verdict."""
-    if base == 'TIMEOUT' or mutant == 'TIMEOUT' or replay == 'TIMEOUT':
+def decide(base: str, mutant: str | None, replay: str | None = None, control: str | None = None) -> str:
+    """Final verdict from the baseline state, the mutant class, the re-run and the control."""
+    if base == 'TIMEOUT' or mutant == 'TIMEOUT' or replay == 'TIMEOUT' \
+            or (replay == 'KILLED' and control == 'TIMEOUT'):
         return 'TIMEOUT'
     if base != 'PASS' or mutant is None:
         return 'BASELINE_RED'
@@ -428,7 +455,10 @@ def decide(base: str, mutant: str | None, replay: str | None = None) -> str:
     if mutant in ('ERROR_IN_TEST', 'UNVERIFIED'):
         return mutant
     if mutant == 'CANDIDATE':
-        return replay if replay in ('KILLED', 'UNRELIABLE', 'UNVERIFIED') else 'UNCONFIRMED'
+        if replay == 'KILLED':
+            # reproduced on the mutant; the restored source must let the witness pass
+            return 'KILLED' if control == 'CLEAN' else 'UNVERIFIED'
+        return replay if replay in ('UNRELIABLE', 'UNVERIFIED') else 'UNCONFIRMED'
     raise ValueError(f'MUTANT_CLASS_UNKNOWN: {mutant}')
 
 
@@ -629,6 +659,14 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
                     rec['replay'] = replay
                     rec['confirmed'] = replay == 'KILLED'
                     rec['witnesses'] = witnesses
+                    if replay == 'KILLED':
+                        # W29.1 control: same work copy, source restored, witnesses only.
+                        target.write_bytes(orig)
+                        crc, crecord = _run(work, sorted({w['test_id'] for w in witnesses}), timeout_s,
+                                            records / f'c{lane_no}.json')
+                        control, clean = judge_control(witnesses, crc, crecord, env)
+                        rec['control'] = control
+                        rec['witnesses'] = clean if control == 'CLEAN' else witnesses
                 if judged['mutant'] == 'ERROR_IN_TEST':
                     # Review record only (cross-family 1208: a confirmed ERROR stays a
                     # review duty). The verdict stays ERROR_IN_TEST whatever happens here.
@@ -639,7 +677,7 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
                         again, same = judge_replay(judged['error_candidates'], rrc, rrecord, env, 'ERROR')
                         rec['error_replay'] = {'KILLED': 'REPRODUCED'}.get(again, again)
                         rec['error_reproduced'] = [c['key'] for c in same]
-                rec['verdict'] = decide(base, judged['mutant'], replay)
+                rec['verdict'] = decide(base, judged['mutant'], replay, rec.get('control'))
                 if rec['verdict'] == 'KILLED':
                     rec['kill_mode'] = 'ASSERTION'
             finally:

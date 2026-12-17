@@ -58,12 +58,16 @@ BASE = gs.index_run(rec(ev(T + 'test_a'), ev(T + 'test_b'), ev(T + 'test_s', 'SK
                         ev(T + 'test_v'), ev(T + 'test_v (v=1)', test_id=T + 'test_v')))
 
 
-def judge(mutant_record, replay_record, rc=1, rrc=1):
+def judge(mutant_record, replay_record, rc=1, rrc=1, control_record='clean', crc=0):
     judged = gs.judge_mutant(BASE, rc, mutant_record, ENV)
-    replay = None
+    replay = control = None
     if judged['mutant'] == 'CANDIDATE':
-        replay, _ = gs.judge_replay(judged['candidates'], rrc, replay_record, ENV)
-    return gs.decide('PASS', judged['mutant'], replay)
+        replay, witnesses = gs.judge_replay(judged['candidates'], rrc, replay_record, ENV)
+        if replay == 'KILLED':
+            if control_record == 'clean':          # restored source: every witness passes
+                control_record = rec(*(ev(w['key'], test_id=w['test_id']) for w in witnesses))
+            control, _ = gs.judge_control(witnesses, crc, control_record, ENV)
+    return gs.decide('PASS', judged['mutant'], replay, control)
 
 
 class PureJudges(unittest.TestCase):
@@ -102,6 +106,17 @@ class PureJudges(unittest.TestCase):
                        rec(ev(T + 'test_a', 'FAIL'), collected=[T + 'test_a', T + 'test_b'])):
             with self.subTest(replay=replay['collected']):
                 self.assertEqual(judge(mutant, replay), 'UNVERIFIED')
+
+    def test_witness_failing_on_the_restored_source_is_unverified(self):
+        # An unrelated failure reproduces on the mutant just as well; only the
+        # restored source tells it apart.
+        same = rec(ev(T + 'test_a', 'FAIL'))
+        self.assertEqual(judge(same, same, control_record=same, crc=1), 'UNVERIFIED')
+        self.assertEqual(judge(same, same, control_record=None, crc=None), 'TIMEOUT')
+        self.assertEqual(judge(same, same, control_record=None, crc=1), 'UNVERIFIED')
+        self.assertEqual(judge(same, same, control_record=rec(ev(T + 'test_a'), ev(T + 'test_b'))),
+                         'UNVERIFIED')                                     # control scope drift
+        self.assertEqual(judge(same, same, control_record=rec(ev(T + 'test_a', 'SKIP'))), 'UNVERIFIED')
 
     def test_rerun_timeout_blocks_and_incomplete_rerun_is_unverified(self):
         mutant = rec(ev(T + 'test_a', 'FAIL'))
@@ -386,6 +401,30 @@ class T(unittest.TestCase):
 """
 
 
+# test_leaky fails on every run after the first, whatever the source: state left
+# in the work copy. It reproduces on the mutant with the same fingerprint, so
+# only the control on the restored source exposes it.
+LEAK_TESTS = """import pathlib, unittest
+from udx_ref.m import check, E
+
+MARK = pathlib.Path(__file__).with_name('leak.marker')
+
+
+class T(unittest.TestCase):
+    def test_leaky(self):
+        seen = MARK.exists()
+        MARK.write_text('x')
+        self.assertFalse(seen, 'state left by an earlier run')
+
+    def test_negative(self):
+        with self.assertRaises(E):
+            check(-1)
+
+    def test_positive(self):
+        self.assertEqual(check(1), 1)
+"""
+
+
 class ReviewCounterexamplesEndToEnd(unittest.TestCase):
     def _sweep(self, repo):
         return gs.sweep(['udx_ref/m.py'], 1, 60.0, repo=repo,
@@ -408,6 +447,17 @@ class ReviewCounterexamplesEndToEnd(unittest.TestCase):
         self.assertEqual((case['verdict'], case['replay'], case['confirmed']), ('UNRELIABLE', 'UNRELIABLE', False))
         self.assertEqual([c['key'] for c in case['candidates']], [T + 'test_negative'])
         self.assertEqual(case['candidates'][0]['reason'], 'admitted on run 2')
+
+    def test_unrelated_failure_is_not_a_kill_and_not_a_witness(self):
+        with tempfile.TemporaryDirectory(prefix='udx_gs9_') as tmp:
+            result = self._sweep(_tree(tmp, FORGER_MOD, LEAK_TESTS))
+        case = {c['kind']: c for c in result['cases']}
+        # REFUSE: the only assertion is the leak; it reproduces, the control fails
+        self.assertEqual((case['REFUSE']['verdict'], case['REFUSE']['replay'], case['REFUSE']['control']),
+                         ('UNVERIFIED', 'KILLED', 'DIRTY'))
+        # ADMIT: the real kill survives the control; the leak is dropped as a witness
+        self.assertEqual((case['ADMIT']['verdict'], case['ADMIT']['control']), ('KILLED', 'CLEAN'))
+        self.assertEqual([w['key'] for w in case['ADMIT']['witnesses']], [T + 'test_negative'])
 
     def test_case_is_bound_to_mutant_baseline_and_environment(self):
         with tempfile.TemporaryDirectory(prefix='udx_gs8_') as tmp:
