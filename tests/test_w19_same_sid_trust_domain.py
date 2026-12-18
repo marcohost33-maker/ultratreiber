@@ -239,11 +239,13 @@ class PipeNameOccupied(unittest.TestCase):
             self.assertIn('listening', proc.stdout.readline().decode())
             self.assertTrue(wp.pipe_name_present(self.api, name))
             c = wp.client_ping(name)
+            # W29: checked before waiting for the server; a failed client never
+            # connected, and the server would only wait out its 10 s deadline.
+            self.assertEqual(c.response, b'PEER_OK')
             out, err = proc.communicate(timeout=20)
         finally:
             if proc.poll() is None:
                 proc.kill()
-        self.assertEqual(c.response, b'PEER_OK')
         self.assertEqual(proc.returncode, 0, err)
 
     # -- the label must not over-claim ----------------------------------------

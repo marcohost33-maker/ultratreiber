@@ -1,0 +1,87 @@
+# W29.1 - kill identity in the guard sweep (answer to the K7 veto on #11)
+
+Research tooling, not a release gate. Answers cross-family 1208 UDX-R6-01/02
+(`classify` accepted `FAILED (failures=1)` without a test header; the re-run
+accepted any failure of any class) and 1216 R1 (bind test/subtest id, failure
+fingerprint, class, mutant/environment digest and baseline scope; no kill by
+timeout or unrelated failure; native re-campaign).
+
+## Rule
+
+A mutant is `KILLED` only if all of these hold:
+
+1. a named test (test id, subtest description, `#n` for a repeated identical
+   description) ends `FAIL` with an exception raised by the test itself or the
+   unittest assert helpers it called (`origin: test`; an `assert` in code under
+   test is `origin: code`);
+2. the baseline of the same selection had exactly that key `PASS`;
+3. a re-run of exactly the candidates' tests (no test missing, none extra)
+   reproduces the SHA-256 fingerprint: key, outcome, exception class, origin,
+   site (file:line:function) and normalized reason;
+4. a control run of the reproduced witnesses on the restored source, in the
+   same work copy, passes.
+
+Everything else has its own status and is never a kill: `SURVIVED`,
+`STRUCTURAL` (fixture/import errors, or no record at all: a crashed or forged
+run), `ERROR_IN_TEST` (pin class `ERROR_ONLY`), `UNVERIFIED`, `UNRELIABLE`,
+`UNCONFIRMED` (`--no-confirm`); `TIMEOUT` and `BASELINE_RED` block.
+
+Runs are recorded by `tools/guard_sweep_runner.py`, a `unittest.TestResult`
+adapter. Its JSON record is written atomically after the run completed and must
+match the interpreter and platform of the sweep. Each case carries the SHA-256
+of the original and the mutated source, the module's baseline digest and the
+environment digest (platform, OS, Python, head SHA, tree dirty, tool and
+runner SHA-256). An `EQUIVALENT` pin's witness must have passed in this run.
+
+The worker's exit code must agree with its record (0 if tests ran and nothing
+failed, else 1). The record is written before the process ends, so an `atexit`
+hook or a native crash during shutdown is visible only in the exit code. A
+baseline with any other exit code than 0 is `RED`; a mutant run that disagrees
+is `INCOMPLETE` (`STRUCTURAL`), a re-run or control that disagrees leaves the
+candidate `UNVERIFIED`. The result JSON carries the exit codes
+(`baseline_exit_code`, `exit_codes`).
+
+`ERROR_IN_TEST` cases are re-run as well, for the record only, except that a
+`TIMEOUT` of this re-run blocks (no `ERROR_ONLY` pin covers it):
+`error_replay` (REPRODUCED / UNRELIABLE / ...) and `error_matches_guard`
+(UNTYPED: the handler's own type escaped; REFUSE of a raise guard: the guard's
+own exception was raised on a positive path).
+
+## Local measurement (Windows 11 laptop, Python 3.14.4, not the CI runner)
+
+Same call as the `windows-guard-sweep` job (`--jobs 4 --timeout 420`).
+Raw JSON stays out of the repository (it carries local account SIDs).
+
+| run | head | mutants | KILLED | ERROR_IN_TEST | TIMEOUT | UNRELIABLE |
+|---|---|---|---|---|---|---|
+| R7 artifact, CI run 47789410024, Python 3.13.17, text classifier | 519d34f (merge ref) | 135 | 135 (123 ASSERTION + 12 ERROR_IN_TEST) | - | 0 | 0 |
+| v1 strict, no control | 3f4c551 | 135 | 123 | 12 | 0 | 0 |
+| v2 strict + control | 705e26f | 135 | 119 (control CLEAN 119/119) | 11 | 4 | 1 |
+| re-measure of the 5 deviating v2 mutants | 705e26f | 5 | 4 | 1 | 0 | 0 |
+
+Per mutant, v1 equals the R7 artifact: the 123 assertion kills are KILLED
+under the strict rule, the 12 error kills are ERROR_IN_TEST. The four v2
+timeouts hit all four lanes at the same moment (a machine-wide stall, no
+sleep event logged) and were KILLED when re-measured; the v2 UNRELIABLE was a
+timing assertion that failed under load and did not reproduce (correctly not a
+kill), and is ERROR_IN_TEST when re-measured. That v2 case also showed that a
+pin named a mutant, not a verdict; `pin_class_mismatches` now blocks it.
+
+## Known limits
+
+* Reason normalization runs the long-hex rule before the decimal rule, so a
+  float with sixteen or more decimals becomes `1.<HEX>` instead of `<F>`
+  (found in v2; affects only fingerprint stability, fail-closed).
+
+* Reason normalization replaces UUIDs, addresses, long hex, decimals and
+  integers of four or more digits. A cause that differs only in such a token is
+  the same fingerprint; a message carrying other run-specific text (a random
+  short number, a timestamp format not covered) turns a real kill UNRELIABLE
+  (fail-closed).
+* Identical subtest descriptions are told apart by position (`#n`), the
+  fingerprint's site binds the line, not the iteration.
+* Test selection is still by import reachability of the module name
+  (`tests_for`); the record proves the swept module was imported in the
+  baseline (`NOT_REACHED` otherwise), not that a guard line was executed.
+* The control proves the witness passes on the restored source at that moment;
+  it does not prove the mutated line was executed.

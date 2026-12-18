@@ -75,6 +75,9 @@ jobs:
       # every still-anchored case must be killed, and the still-relevant stale
       # mutations are re-anchored in w26_carryover_*. W14 (5/5 stale) is fully
       # superseded by the carry-over and not run.
+      # W29.1: the structured kill verdict replaced the text classifier of the
+      # guard sweep; W27-GS3 and W28-DK10/DK14/DK18/DK19 lost their anchors and
+      # are re-anchored in w29_1_dk_spec.json (w27: 3 stale, w28: 4 stale).
       - name: Discriminating mutations (portable DK specs)
         if: matrix.python == '3.13'
         env:
@@ -83,12 +86,13 @@ jobs:
           python tools/dk_runner.py
           evidence/public_prep_dk_spec.json evidence/w16_dk_spec.json evidence/w20_dk_spec.json
           evidence/w25_dk_spec.json evidence/w26_dk_spec.json evidence/w26_carryover_dk_spec.json
-          evidence/w27_dk_spec.json evidence/w28_dk_spec.json
+          evidence/w27_dk_spec.json evidence/w28_dk_spec.json evidence/w29_1_dk_spec.json
           evidence/w13_dk_spec.json evidence/w18_dk_spec.json evidence/w24_dk_spec.json
           evidence/w30_dk_spec.json evidence/w31_dk_spec.json evidence/w31_1_dk_spec.json
           evidence/w31_2_dk_spec.json
           --expect-stale evidence/w13_dk_spec.json=2 --expect-stale evidence/w18_dk_spec.json=1
-          --expect-stale evidence/w24_dk_spec.json=1 --expect-stale evidence/w27_dk_spec.json=2
+          --expect-stale evidence/w24_dk_spec.json=1 --expect-stale evidence/w27_dk_spec.json=3
+          --expect-stale evidence/w28_dk_spec.json=4
           --json "$RUNNER_TEMP/udx_dk_portable.json"
       - name: Discriminating mutations (native Windows DK specs)
         if: runner.os == 'Windows' && matrix.python == '3.13'
@@ -162,6 +166,56 @@ jobs:
         with:
           name: udx-guard-sweep-${{ github.sha }}
           path: ${{ runner.temp }}/udx_guard_sweep.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  windows-guard-sweep:
+    name: two-sided guard sweep of windows_pipe (windows-latest)
+    runs-on: windows-latest
+    # W29: the guard sweep v2 (raise / return / typed handler forms, confirmed
+    # kills) on the Windows-only module udx_ref/windows_pipe.py, which the Linux
+    # job cannot sweep (its tests skip there). The tests that reach the module
+    # run natively; pipe names are unique per test (uuid4), so the parallel
+    # work copies do not collide. Pinned survivors with class and reason:
+    # evidence/w29_windows_guard_sweep_baseline.json. The swept source stays
+    # byte-identical in the checkout (mutations happen in private copies only),
+    # so the pinned-source checks of the native lane are unaffected.
+    # --timeout 420 (per test run; the 180 s default is calibrated for the Linux
+    # sweep): the denial tests wait a fixed grace for a client that never answers,
+    # so a run against a client mutant is slow but still a kill. ADMIT
+    # client_ping READ_FAILED took 122-137 s on a laptop (one lane) and passed
+    # 180 s on windows-latest with four lanes (run 47578505908, TIMEOUT). A
+    # timeout is still never a kill; only the budget changed.
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # actions/setup-python v7.0.0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.13"
+      - name: Test dependency (jsonschema)
+        run: python -m pip install --disable-pip-version-check -r requirements-test.txt
+      - name: Guard sweep of udx_ref/windows_pipe.py against the pinned baseline
+        env:
+          PYTHONPATH: .
+        run: >-
+          python tools/guard_sweep.py udx_ref/windows_pipe.py
+          --baseline evidence/w29_windows_guard_sweep_baseline.json --jobs 4 --timeout 420
+          --json "$RUNNER_TEMP/udx_windows_guard_sweep.json"
+      # actions/upload-artifact, same SHA pin as the other jobs
+      - name: Upload sweep result
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: udx-windows-guard-sweep-${{ github.sha }}
+          path: ${{ runner.temp }}/udx_windows_guard_sweep.json
           if-no-files-found: warn
           retention-days: 30
 

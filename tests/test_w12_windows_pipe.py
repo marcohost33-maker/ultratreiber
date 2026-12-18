@@ -70,17 +70,246 @@ class _Client(threading.Thread):
         super().__init__(daemon=True)
         self._call = (target, args, kwargs)
         self.result = None
+        self.stopped_by_guard = False        # W29: see _ClientDeadlineGuard
 
     def run(self):
         target, args, kwargs = self._call
-        self.result = target(*args, **kwargs)
+        try:
+            self.result = target(*args, **kwargs)
+        except ClientDeadlineOverrun:
+            self.stopped_by_guard = True     # result stays None: the test fails as before
+
+
+class _SyncIoWatchdog:
+    """Bound the blocking Win32 calls of the calling thread (W29 guard sweep).
+
+    A raw synchronous pipe end (the squatter) blocks in ConnectNamedPipe and
+    ReadFile without a deadline. A client that never connects, e.g. a mutant
+    that refuses before CreateFileW, left the test run hanging until the
+    sweep's 180 s limit: TIMEOUT, never a kill (CI job 137036592802, 9 cases).
+    After ``seconds`` this watchdog cancels the thread's pending synchronous
+    I/O (CancelSynchronousIo, an own kernel32 binding, independent of the
+    module under test) until it is stopped; the blocked call returns FALSE and
+    the test fails by assertion instead of by timeout.
+    """
+    THREAD_TERMINATE = 0x0001        # access right CancelSynchronousIo needs
+
+    def __init__(self, seconds: float):
+        self._seconds = seconds
+        self._stop = threading.Event()
+        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        self._open_thread = k32.OpenThread
+        self._open_thread.argtypes = (wp.wintypes.DWORD, wp.wintypes.BOOL, wp.wintypes.DWORD)
+        self._open_thread.restype = wp.wintypes.HANDLE
+        self._cancel = k32.CancelSynchronousIo
+        self._cancel.argtypes = (wp.wintypes.HANDLE,)
+        self._cancel.restype = wp.wintypes.BOOL
+        self._close = k32.CloseHandle
+        self._close.argtypes = (wp.wintypes.HANDLE,)
+        self._close.restype = wp.wintypes.BOOL
+        self._handle = None
+        self._thread = None
+        self.cancelled = 0           # CancelSynchronousIo calls that hit a pending I/O
+
+    def _run(self):
+        if self._stop.wait(self._seconds):
+            return
+        while True:
+            if self._cancel(self._handle):
+                self.cancelled += 1
+            if self._stop.wait(0.1):
+                return
+
+    def __enter__(self):
+        self._handle = self._open_thread(self.THREAD_TERMINATE, False, threading.get_native_id())
+        if not self._handle:
+            raise OSError(ctypes.get_last_error(), 'OpenThread for the I/O watchdog failed')
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._thread.join(5)
+        self._close(self._handle)
+        return False
+
+
+class ClientDeadlineOverrun(BaseException):
+    """Raised by _ClientDeadlineGuard in a client_ping that outlived its own bound.
+
+    A BaseException, so no ``except Exception`` on the way swallows it.
+    """
+
+
+class _ClientDeadlineGuard:
+    """Stop a client_ping that outlives its own deadlines (W29 guard sweep).
+
+    client_ping bounds itself: the open loop ends at ``end``
+    (connect_timeout_s), a silent hold adds ``hold_s``, the write and all
+    reads share one ``deadline`` (response_timeout_s), and an I/O that times
+    out is cancelled within CANCEL_GRACE_MS. The ADMIT mutant of
+    ``client_ping|return:READ_FAILED`` ignores a failed read and spins on the
+    broken pipe forever. The tests did notice (the client never returned), but
+    every denial test left one spinning thread behind; together they starved
+    the run (25 s -> 122 s on a laptop) and on windows-latest with four lanes
+    the sweep hit its 180 s limit (CI run 47578505908): TIMEOUT, never a kill.
+
+    This guard polls the stacks of all threads. A client_ping frame still
+    running ``margin_s`` after its own bound gets ClientDeadlineOverrun raised
+    in its thread (PyThreadState_SetAsyncExc). A correct client never reaches
+    its bound, so the guard never acts on one; a stopped client returns no
+    result, and the test fails as it did before, only without the spinner.
+    _serve_with_client also stops its client at once (stop_client) once the
+    client outlived _client_grace, which by its own definition no correct
+    client does. Every stop is recorded in ``stopped`` and printed to stderr.
+    """
+    GRACE_S = wp.CANCEL_GRACE_MS / 1000
+    REPEAT_S = 2.0
+
+    def __init__(self, margin_s: float = 3.0, poll_s: float = 0.25):
+        self.margin_s, self.poll_s = margin_s, poll_s
+        self.stopped = []            # (thread ident, seconds past the bound)
+        self._raised_at = {}
+        self._code = wp.client_ping.__code__
+        self._raise = ctypes.pythonapi.PyThreadState_SetAsyncExc
+        self._raise.argtypes = (ctypes.c_ulong, ctypes.py_object)
+        self._raise.restype = ctypes.c_int
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name='w29-client-deadline-guard', daemon=True)
+
+    def bound(self, frame):
+        """Latest monotonic time a correct client_ping in ``frame`` can still run, or None."""
+        f_locals = frame.f_locals
+        deadline = f_locals.get('deadline')
+        if isinstance(deadline, float):                  # write/read phase: one shared deadline
+            return deadline + self.GRACE_S
+        end = f_locals.get('end')
+        if isinstance(end, float):                       # open loop, owner/label checks, silent hold
+            return end + max(float(f_locals.get('hold_s') or 0.0), 0.0) + self.GRACE_S
+        return None                                      # deadlines not computed yet
+
+    def _client_frame(self, frame):
+        while frame is not None:
+            if frame.f_code is self._code:
+                return frame
+            frame = frame.f_back
+        return None
+
+    def check(self):
+        """One pass over all threads; returns how many clients were stopped."""
+        now = time.monotonic()
+        hits = 0
+        for ident, frame in sys._current_frames().items():
+            if ident == self._thread.ident:
+                continue
+            client = self._client_frame(frame)
+            limit = self.bound(client) if client is not None else None
+            if limit is None or now <= limit + self.margin_s:
+                continue
+            # Once per frame, then again only every REPEAT_S (the exception waits
+            # while the thread is inside a C call, and cleanup must not be cut short).
+            key = (ident, id(client))
+            if now - self._raised_at.get(key, -self.REPEAT_S) < self.REPEAT_S:
+                continue
+            self._raised_at[key] = now
+            hits += self._stop_ident(ident, f'{now - limit:.1f} s past its bound', round(now - limit, 3))
+        return hits
+
+    def _stop_ident(self, ident, why, record) -> int:
+        if self._raise(ident, ClientDeadlineOverrun) != 1:
+            return 0
+        self.stopped.append((ident, record))
+        print(f'W29 client deadline guard: stopped client_ping in thread {ident}, {why}',
+              file=sys.stderr, flush=True)
+        return 1
+
+    def stop_client(self, thread) -> bool:
+        """Stop ``thread`` now if it is still inside client_ping (the caller vouches it overran)."""
+        frames = sys._current_frames()
+        if not thread.is_alive() or self._client_frame(frames.get(thread.ident)) is None:
+            return False
+        return self._stop_ident(thread.ident, 'past the grace of its test', 'grace') == 1
+
+    def _run(self):
+        while not self._stop.wait(self.poll_s):
+            self.check()
+
+    def start(self):
+        self._thread.start()
+        return self
+
+    def shutdown(self):
+        self._stop.set()
+        self._thread.join(5)
+
+
+# Process-wide while this module is loaded (the guard sweep and 'unittest discover'
+# import every test module before the first test runs, so it covers all of them).
+CLIENT_DEADLINE_GUARD = _ClientDeadlineGuard().start() if IS_WINDOWS else None
+
+
+# Server results in which no client was ever connected to this instance.
+_NEVER_CONNECTED = ('NO_PIPE', 'THREAD_ALREADY_IMPERSONATING', 'CONNECT_TIMEOUT', 'CONNECT_FAILED')
+
+
+def _client_grace(r) -> float:
+    """How long a correct client may still run after serve() returned.
+
+    serve() closes its instance before it returns. A client that was connected
+    then ends at once (its read completes or fails), so 3 s is ample. W29: a
+    mutant client that ignores a failed read spins forever; with the former
+    flat 10 s every denial test waited 10 s and the guard sweep ran into its
+    180 s limit (TIMEOUT, never a kill). A client that never got connected
+    may still be inside its own connect_timeout_s (default 5 s): keep 10 s.
+    """
+    return 10.0 if r.reason in _NEVER_CONNECTED else 3.0
+
+
+# Client outcomes that end before the pipe was ever opened.
+_NEVER_OPENED = ('OWN_INTEGRITY_FAILED', 'OPEN_FAILED')
+
+
+class _AbortServeWhen:
+    """Close ``srv`` (aborting a running serve()) once ``gone()`` is true.
+
+    W29: a client that ended without opening the pipe can never connect, so
+    the server only waits out its deadline. Under the guard sweep's client
+    mutants (refuse before CreateFileW) these waits summed to 130-180 s per
+    run against a 180 s limit. close() during serve() is supported and
+    tested (test_close_during_serve_defers_release_to_serving_thread).
+    """
+
+    def __init__(self, srv, gone):
+        self._srv, self._gone = srv, gone
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        while not self._stop.wait(0.05):
+            if self._gone():
+                self._srv.close()
+                return
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._thread.join(2)
+        return False
 
 
 def _serve_with_client(srv, deadline, *client_args, **client_kwargs):
     c = _Client(wp.client_ping, srv.name, *client_args, **client_kwargs)
     c.start()
-    r = srv.serve(deadline)
-    c.join(10)
+    with _AbortServeWhen(srv, lambda: not c.is_alive()
+                         and (c.result is None or c.result.reason in _NEVER_OPENED)):
+        r = srv.serve(deadline)
+    c.join(_client_grace(r))
+    if c.is_alive() and CLIENT_DEADLINE_GUARD is not None:
+        CLIENT_DEADLINE_GUARD.stop_client(c)         # W29: no spinner outlives its test (not awaited)
     return r, c
 
 
@@ -163,7 +392,9 @@ class WindowsPipeRuntime(unittest.TestCase):
             proc = subprocess.Popen([sys.executable, '-m', 'udx_ref.windows_pipe', 'client', '--name', name],
                                     cwd=REPO, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE)
-            r = srv.serve(10.0)
+            # W29: a client process that already failed cannot connect any more.
+            with _AbortServeWhen(srv, lambda: proc.poll() not in (None, 0)):
+                r = srv.serve(10.0)
             out, err = proc.communicate(timeout=20)
         self.assertEqual(proc.returncode, 0, err)
         self.assertEqual(json.loads(out)['response'], 'PEER_OK')
@@ -182,11 +413,13 @@ class WindowsPipeRuntime(unittest.TestCase):
         try:
             self.assertIn('listening', proc.stdout.readline().decode())
             c = wp.client_ping(name)
+            # W29: checked before waiting for the server; a failed client never
+            # connected, and the server would only wait out its 10 s deadline.
+            self.assertEqual(c.response, b'PEER_OK')
             out, err = proc.communicate(timeout=20)
         finally:
             if proc.poll() is None:
                 proc.kill()
-        self.assertEqual(c.response, b'PEER_OK')
         self.assertEqual(proc.returncode, 0, err)
         result = json.loads(out.decode().strip().splitlines()[-1])
         self.assertEqual(result['client_pid'], os.getpid())
@@ -249,11 +482,16 @@ class WindowsPipeRuntime(unittest.TestCase):
         self.assertNotIn(squat, (None, wp.INVALID_HANDLE_VALUE))
         try:
             client = _Client(wp.client_ping, name, response_timeout_s=1.0)
-            client.start()
-            self.api.ConnectNamedPipe(squat, None)
-            buf = ctypes.create_string_buffer(1)
-            n = ctypes.c_ulong(0)
-            self.assertTrue(self.api.ReadFile(squat, buf, 1, ctypes.byref(n), None))
+            # W29: the squatter's connect and read are synchronous; bounded so a
+            # client that never connects fails this test instead of hanging it.
+            with _SyncIoWatchdog(5.0):
+                client.start()
+                connected = self.api.ConnectNamedPipe(squat, None) \
+                    or self.api.last_error() == wp.ERROR_PIPE_CONNECTED
+                self.assertTrue(connected, 'no client reached the squatter (connect cancelled after 5 s)')
+                buf = ctypes.create_string_buffer(1)
+                n = ctypes.c_ulong(0)
+                self.assertTrue(self.api.ReadFile(squat, buf, 1, ctypes.byref(n), None))
             self.assertTrue(self.api.ImpersonateNamedPipeClient(squat))
             try:
                 tok = wp.wintypes.HANDLE()

@@ -25,14 +25,37 @@ W28 (answers A7-R6 U6-4 and A7-R17 PR-R17-06):
   handler type becomes ``()``, so the original exception escapes untyped. A
   survivor means no test checks the typed conversion. Bare re-raises and bare
   ``return`` are not refusals and are not inventoried. W27 keys are unchanged.
-* A kill must be attributable to a test. ``FAIL_ASSERTION`` (a test failed) and
-  ``FAIL_ERROR_IN_TEST`` (a test method raised) kill; ``FAIL_STRUCTURAL`` (only
-  import, ``setUpClass``/``setUpModule`` or teardown errors, or no parsable
-  summary) says nothing about the guard and is reported as ``STRUCTURAL``, a
-  non-kill that needs a pin like a survivor. Each kill records its mode and the
-  failing test ids.
 * A pin of class ``EQUIVALENT`` (no input reaches the refusal) must name a
   ``witness`` test that exercises the boundary; the sweep checks that it exists.
+
+W29.1 (answers the K7 veto on #11, cross-family 1208 UDX-R6-01/02 and 1216):
+kills are no longer read from unittest's text output. Every run goes through
+``tools/guard_sweep_runner.py``, a ``unittest.TestResult`` adapter that writes
+one structured event per test and subtest. The invariant:
+
+  A mutant is KILLED only if a named test (test id incl. subtest id) fails with
+  an assertion raised by the test itself, the baseline had exactly that test
+  green in the same selection, a re-run of exactly the candidate tests
+  reproduces the same failure fingerprint (test id + exception class + origin
+  site + normalized reason), and a control run of the witness tests on the
+  restored source in the same work copy passes (the failure is the mutant's,
+  not state, a shared resource or a deterministic flake). Everything else is
+  never KILLED:
+
+  ``SURVIVED``      no behavioural test failed (integrity-only failures included)
+  ``STRUCTURAL``    only import / class or module fixture errors, or no record
+  ``ERROR_IN_TEST`` a test method raised, no assertion witness (pin ``ERROR_ONLY``)
+  ``UNVERIFIED``    an assertion without a green baseline counterpart, raised by
+                    code under test (``assert`` in production), a re-run whose
+                    scope differs from the request, or a control that failed
+  ``UNRELIABLE``    the re-run did not reproduce any fingerprint
+  ``UNCONFIRMED``   ``--no-confirm``: candidates exist, no re-run was made
+  ``TIMEOUT`` / ``BASELINE_RED`` block the run.
+
+Each case carries the SHA-256 of the original and the mutated source, the digest
+of the module's baseline (selection + outcome per test) and the digest of the
+environment (platform, Python, head SHA, tool digests). An ``EQUIVALENT`` pin's
+witness must not only exist but have PASSED in the baseline of this run.
 
 Like ``dk_runner``: private work copies, never the checkout; no bytecode cache;
 byte-exact mutation and restore. Guards are keyed by file, enclosing function,
@@ -65,8 +88,10 @@ REPO = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'tools'))
 try:
     import dk_runner
+    import guard_sweep_runner
 finally:
     sys.path.pop(0)
+RUNNER = pathlib.Path(guard_sweep_runner.__file__).resolve()
 
 DEFAULT_MODULES = ('udx_ref/core.py', 'udx_ref/credentialed_handoff.py', 'udx_ref/delivery_receipts.py',
                    'udx_ref/durable_grants.py',
@@ -83,7 +108,22 @@ DEFAULT_MODULES = ('udx_ref/core.py', 'udx_ref/credentialed_handoff.py', 'udx_re
 # by evidence/w32_dk_spec.json and the job power-loss-crash-states. Without it the test
 # selection and the inventory are byte-identical to 5575e69 (504 of 515 killed, 11 pinned).
 EXCLUDED_TESTS = ('test_w26_dk_runner', 'test_w27_guard_sweep', 'test_w28_guard_sweep_v2',
+                  'test_w29_guard_sweep_attribution', 'test_w29_1_kill_identity',
                   'test_w31_1_crash_windows', 'test_w32_crash_states')
+# W29 (Codex P1 on #11): source-integrity tests compare the hash of the pinned
+# sources (udx_ref/windows_pipe.py, windows/*) with the reviewed value. Any byte
+# change fails them, so they fail for EVERY mutant of a pinned file (135/135 on
+# the first windows_pipe sweep) whether or not a behavioural test notices the
+# guard; 29 kills rested on them alone. They still run (a stale pin turns the
+# baseline red), but their failures are never attributed as a kill. Exact test
+# ids, no pattern: a new integrity test must be added here deliberately.
+INTEGRITY_ONLY_TESTS = frozenset((
+    'tests.test_w14_acl_static_gate.W14AncestryAndPinTests.test_pinned_sources_match_current_tree',
+    'tests.test_w14_acl_static_gate.W14AncestryAndPinTests.test_source_hash_drift_blocks',
+    # audit() reports the hash drift as a finding, so diagnostic_ok is False for any mutant
+    'tests.test_w14_acl_static_gate.W14PortableGateTests.test_current_structural_contract_never_approves_release',
+    'tests.test_w15_windows_evidence.PublicPrepAncestryAndPinTests.test_pinned_sources_match_current_tree',
+))
 # W28.1 (Codex review on #8): a condition may have side effects, e.g.
 # 'if len(raw) > MAX_STATUS or sock.send(raw) != len(raw)'. Replacing it by a bare
 # literal also removed the send, so positive tests failed and counted as a kill
@@ -91,14 +131,16 @@ EXCLUDED_TESTS = ('test_w26_dk_runner', 'test_w27_guard_sweep', 'test_w28_guard_
 # its result is forced: ADMIT '((cond) and False)', REFUSE '((cond) or True)'.
 KINDS = {'ADMIT': (b'((', b') and False)'), 'REFUSE': (b'((', b') or True)'), 'UNTYPED': (b'', b'()')}
 FORM_KINDS = {'raise': ('ADMIT', 'REFUSE'), 'return': ('ADMIT', 'REFUSE'), 'handler': ('UNTYPED',)}
-ACCEPTED_CLASSES = ('DEFENSE_IN_DEPTH', 'EQUIVALENT', 'OPEN_NO_TEST', 'STRUCTURAL_ONLY')
+# ERROR_ONLY (W29.1): the mutant made a test method raise, but no assertion of a
+# test failed. Not a kill (K7); pinned with a reason after review.
+ACCEPTED_CLASSES = ('DEFENSE_IN_DEPTH', 'EQUIVALENT', 'ERROR_ONLY', 'OPEN_NO_TEST', 'STRUCTURAL_ONLY')
 # A kill whose failing tests pass when re-run alone against the same mutant is
 # UNRELIABLE (W28.1): a non-kill, never pinnable as a class of its own.
-NOT_KILLED = ('SURVIVED', 'STRUCTURAL', 'UNRELIABLE')
-_FAILED_RE = re.compile(r'^FAILED \((.*)\)$', re.M)
-# 'FAIL: test_x (pkg.mod.Class.test_x)' optionally followed by ' (subtest params)'
-_HEADER_RE = re.compile(r'^(FAIL|ERROR): (\S+) \(([^()\s]+)\)(?: \(.*\))?\s*$', re.M)
-_STRUCTURAL_NAMES = ('setUpClass', 'tearDownClass', 'setUpModule', 'tearDownModule')
+# W29.1: ERROR_IN_TEST, UNVERIFIED and UNCONFIRMED are non-kills as well.
+NOT_KILLED = ('SURVIVED', 'STRUCTURAL', 'UNRELIABLE', 'ERROR_IN_TEST', 'UNVERIFIED', 'UNCONFIRMED')
+BLOCKING = ('TIMEOUT', 'BASELINE_RED')
+_FAILURES = ('FAIL', 'ERROR', 'XPASS')
+_SHA = re.compile(r'[0-9a-f]{64}\Z')
 _CODE_RE = re.compile(r'^[A-Z][A-Z0-9_]{2,}$')
 
 
@@ -236,44 +278,231 @@ def tests_for(rel: str, repo: pathlib.Path = REPO) -> list:
     return out
 
 
-def failing_tests(output: str) -> list:
-    """(FAIL|ERROR, test id, structural?) for every failure header of a run."""
-    out = []
-    for kind, name, where in _HEADER_RE.findall(output or ''):
-        structural = name in _STRUCTURAL_NAMES or 'unittest.loader._FailedTest' in where \
-            or where.startswith('unittest.suite._ErrorHolder')
-        # Python >= 3.11 prints the full test id in the parentheses.
-        out.append((kind, where, structural))
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _digest(obj) -> str:
+    return _sha256(json.dumps(obj, sort_keys=True, separators=(',', ':')).encode('utf-8'))
+
+
+def index_run(record, env: dict | None = None) -> dict | None:
+    """key -> event of one complete, well-formed runner record; None for anything else.
+
+    None means "no evidence": no record (crash), an incomplete or foreign record,
+    a run on another platform or Python than ``env``, a duplicate or empty key,
+    an unknown outcome, or a FAIL/ERROR without a SHA-256 fingerprint.
+    """
+    if not isinstance(record, dict) or record.get('schema') != guard_sweep_runner.SCHEMA \
+            or record.get('completed') is not True or not isinstance(record.get('events'), list):
+        return None
+    if env is not None and (record.get('python') != env.get('python')
+                            or record.get('platform') != env.get('platform')):
+        return None
+    out = {}
+    for ev in record['events']:
+        if not isinstance(ev, dict):
+            return None
+        key, outcome = ev.get('key'), ev.get('outcome')
+        if not isinstance(key, str) or not key or key in out or outcome not in guard_sweep_runner.OUTCOMES \
+                or not isinstance(ev.get('test_id'), str) or not ev['test_id'] \
+                or (outcome in ('FAIL', 'ERROR') and not _SHA.fullmatch(str(ev.get('fingerprint', '')))):
+            return None
+        out[key] = ev
     return out
 
 
-def classify(rc, output: str) -> str:
-    """One unittest run -> PASS / FAIL_ASSERTION / FAIL_ERROR_IN_TEST / FAIL_STRUCTURAL / TIMEOUT."""
+def exit_code_fits(rc, record: dict, idx: dict) -> bool:
+    """Does the worker's exit code agree with the record it wrote? Pure.
+
+    The runner returns 0 if tests ran and nothing failed, else 1, and it writes
+    the record *before* the process ends. Anything else (an ``atexit`` hook, a
+    native crash or a failed flush after the record, 0 over a recorded failure)
+    means the process did not end the way the record says: no evidence.
+    Agreement, not zero: a control run may hold a dropped witness, and then
+    ``1`` is the correct exit code.
+    """
+    green = bool(record.get('tests_run')) and not any(ev['outcome'] in _FAILURES for ev in idx.values())
+    return type(rc) is int and rc == (0 if green else 1)
+
+
+def baseline_state(rc, record, expect_modules=(), env: dict | None = None) -> str:
+    """PASS, or why the baseline of a module carries no result.
+
+    TIMEOUT; INCOMPLETE (no valid record); NO_TESTS (nothing ran); RED (any
+    FAIL / ERROR / XPASS, integrity tests and fixtures included: a stale pin must
+    turn the baseline red; also every non-zero exit code, whatever the events
+    say); NOT_REACHED (the swept module was never imported).
+    """
     if rc is None:
         return 'TIMEOUT'
-    if rc == 0:
-        return 'PASS'
-    m = _FAILED_RE.search(output or '')
-    if m and 'failures=' in m.group(1):
-        return 'FAIL_ASSERTION'
-    if any(kind == 'ERROR' and not structural for kind, _, structural in failing_tests(output)):
-        return 'FAIL_ERROR_IN_TEST'
-    return 'FAIL_STRUCTURAL'
+    idx = index_run(record, env)
+    if idx is None:
+        return 'INCOMPLETE'
+    if not idx or not record.get('tests_run'):
+        return 'NO_TESTS'
+    if rc != 0 or any(ev['outcome'] in _FAILURES for ev in idx.values()):
+        return 'RED'
+    loaded = record.get('modules_loaded') or {}
+    if any(loaded.get(m) is not True for m in expect_modules):
+        return 'NOT_REACHED'
+    return 'PASS'
 
 
-def decide(base: str, mutant: str | None) -> str:
-    if base == 'TIMEOUT' or mutant == 'TIMEOUT':
+def _brief(ev: dict) -> dict:
+    return {k: ev.get(k) for k in ('key', 'test_id', 'subtest', 'outcome', 'exc_type', 'origin', 'site',
+                                   'fingerprint')} | {'reason': str(ev.get('reason', ''))[:200]}
+
+
+def judge_mutant(base_idx: dict, rc, record, env: dict | None = None) -> dict:
+    """Mutant run -> {'mutant': class, ...}. Pure.
+
+    Classes: TIMEOUT, INCOMPLETE, PASS (no behavioural failure), STRUCTURAL,
+    CANDIDATE (at least one kill candidate, needs the re-run), ERROR_IN_TEST,
+    UNVERIFIED. A candidate is a non-structural, non-integrity event with
+    outcome FAIL, origin ``test`` and a fingerprint whose key was PASS in
+    ``base_idx``. INCOMPLETE also covers an exit code that contradicts the record.
+    """
+    if rc is None:
+        return {'mutant': 'TIMEOUT'}
+    idx = index_run(record, env)
+    if idx is None or not exit_code_fits(rc, record, idx):
+        return {'mutant': 'INCOMPLETE'}
+    bad = [ev for ev in idx.values() if ev['outcome'] in _FAILURES]
+    integrity = sorted({ev['test_id'] for ev in bad if ev['test_id'] in INTEGRITY_ONLY_TESTS})
+    behav = [ev for ev in bad if not ev.get('structural') and ev['test_id'] not in INTEGRITY_ONLY_TESTS]
+    out = {'integrity': integrity, 'failing': sorted(ev['key'] for ev in behav)}
+    if not behav:
+        out['mutant'] = 'STRUCTURAL' if any(ev.get('structural') for ev in bad) else 'PASS'
+        return out
+    candidates = [_brief(ev) for ev in behav
+                  if ev['outcome'] == 'FAIL' and ev.get('origin') == 'test'
+                  and (base_idx.get(ev['key']) or {}).get('outcome') == 'PASS']
+    if candidates:
+        out.update(mutant='CANDIDATE', candidates=sorted(candidates, key=lambda c: c['key']))
+        return out
+    errors = [_brief(ev) for ev in behav if ev['outcome'] == 'ERROR']
+    others = [_brief(ev) for ev in behav if ev['outcome'] != 'ERROR']
+    if others:
+        out.update(mutant='UNVERIFIED', unattributed=others, errors=errors)
+    else:
+        # error candidates are re-run for the record (review aid); never a kill
+        out.update(mutant='ERROR_IN_TEST', errors=errors,
+                   error_candidates=[e for e in errors
+                                     if (base_idx.get(e['key']) or {}).get('outcome') == 'PASS'])
+    return out
+
+
+def judge_replay(candidates: list, rc, record, env: dict | None = None, outcome: str = 'FAIL') -> tuple:
+    """(KILLED | UNRELIABLE | UNVERIFIED | TIMEOUT, witnesses). Pure.
+
+    The re-run must have executed exactly the candidates' test ids (no test
+    missing, none extra, no fixture error holder); a witness is a candidate
+    whose key ended again with ``outcome`` and the identical fingerprint.
+    ``outcome='ERROR'`` is only used for the review record of ERROR_IN_TEST
+    mutants; its ``KILLED`` there means "reproduced", not a kill.
+    """
+    if not candidates:
+        return 'UNVERIFIED', []
+    if rc is None:
+        return 'TIMEOUT', []
+    idx = index_run(record, env)
+    if idx is None:
+        return 'UNVERIFIED', []
+    requested = {c['test_id'] for c in candidates}
+    if {ev['test_id'] for ev in idx.values()} != requested or set(record.get('collected') or ()) != requested:
+        return 'UNVERIFIED', []
+    witnesses = [c for c in candidates
+                 if (idx.get(c['key']) or {}).get('outcome') == outcome
+                 and idx[c['key']].get('fingerprint') == c['fingerprint']]
+    if witnesses and not exit_code_fits(rc, record, idx):
+        return 'UNVERIFIED', []
+    return ('KILLED' if witnesses else 'UNRELIABLE'), witnesses
+
+
+def judge_control(witnesses: list, rc, record, env: dict | None = None) -> tuple:
+    """(CLEAN | DIRTY | TIMEOUT, clean witnesses). Pure.
+
+    The control re-runs the witnesses' tests on the RESTORED source in the same
+    work copy right after the re-run. A witness whose key does not PASS there
+    failed for a reason that is not the mutant (state left in the work copy, a
+    machine-wide resource, a deterministic flake): it is dropped. CLEAN needs at
+    least one witness that passes, in a record of exactly the requested tests
+    whose exit code agrees with it.
+    """
+    if not witnesses:
+        return 'DIRTY', []
+    if rc is None:
+        return 'TIMEOUT', []
+    idx = index_run(record, env)
+    if idx is None:
+        return 'DIRTY', []
+    requested = {w['test_id'] for w in witnesses}
+    if {ev['test_id'] for ev in idx.values()} != requested or set(record.get('collected') or ()) != requested:
+        return 'DIRTY', []
+    if not exit_code_fits(rc, record, idx):
+        return 'DIRTY', []
+    clean = [w for w in witnesses if (idx.get(w['key']) or {}).get('outcome') == 'PASS']
+    return ('CLEAN' if clean else 'DIRTY'), clean
+
+
+def error_matches_guard(guard: dict, kind: str, errors: list) -> bool | None:
+    """Review aid for ERROR_IN_TEST: is the escaping exception the guard's own business?
+
+    UNTYPED: one of the handler's types escaped (the conversion is gone).
+    REFUSE of a ``raise`` guard: the guard's own exception class was raised on a
+    path a positive test expected to pass. None where the question does not apply.
+    """
+    shorts = {str(e.get('exc_type', '')).rsplit('.', 1)[-1] for e in errors}
+    if kind == 'UNTYPED':
+        return bool(shorts & set(re.findall(r'[A-Za-z_][A-Za-z0-9_]*', guard['condition'])))
+    if kind == 'REFUSE' and guard.get('form') == 'raise':
+        return guard['code'].split(':', 1)[0].rsplit('.', 1)[-1] in shorts
+    return None
+
+
+def decide(base: str, mutant: str | None, replay: str | None = None, control: str | None = None) -> str:
+    """Final verdict from the baseline state, the mutant class, the re-run and the control."""
+    if base == 'TIMEOUT' or mutant == 'TIMEOUT' or replay == 'TIMEOUT' \
+            or (replay == 'KILLED' and control == 'TIMEOUT'):
         return 'TIMEOUT'
     if base != 'PASS' or mutant is None:
         return 'BASELINE_RED'
     if mutant == 'PASS':
         return 'SURVIVED'
-    return 'STRUCTURAL' if mutant == 'FAIL_STRUCTURAL' else 'KILLED'
+    if mutant in ('STRUCTURAL', 'INCOMPLETE'):
+        return 'STRUCTURAL'
+    if mutant in ('ERROR_IN_TEST', 'UNVERIFIED'):
+        return mutant
+    if mutant == 'CANDIDATE':
+        if replay == 'KILLED':
+            # reproduced on the mutant; the restored source must let the witness pass
+            return 'KILLED' if control == 'CLEAN' else 'UNVERIFIED'
+        return replay if replay in ('UNRELIABLE', 'UNVERIFIED') else 'UNCONFIRMED'
+    raise ValueError(f'MUTANT_CLASS_UNKNOWN: {mutant}')
 
 
 def not_killed(cases) -> set:
     """Idents of every mutant that needs a pin: survived, structural or unreliable."""
     return {f"{c['kind']} {c['key']}" for c in cases if c['verdict'] in NOT_KILLED}
+
+
+def pin_class_mismatches(cases, baseline: dict) -> list:
+    """Pins whose class does not fit the verdict of this run (W29.1, found on its own proof run).
+
+    A pin names a mutant, not a verdict: an ERROR_ONLY pin silently covered the
+    same mutant when it came back UNRELIABLE. ERROR_ONLY is valid only for
+    ERROR_IN_TEST, and ERROR_IN_TEST only under ERROR_ONLY.
+    """
+    out = []
+    for c in cases:
+        ident = f"{c['kind']} {c['key']}"
+        entry = baseline.get(ident)
+        if entry is None or c['verdict'] not in NOT_KILLED:
+            continue
+        if (entry.get('class') == 'ERROR_ONLY') != (c['verdict'] == 'ERROR_IN_TEST'):
+            out.append(f"{ident}: pinned {entry.get('class')}, verdict {c['verdict']}")
+    return sorted(out)
 
 
 def compare(survivors: set, baseline: dict) -> dict:
@@ -315,28 +544,92 @@ def missing_witnesses(baseline: dict, repo: pathlib.Path = REPO) -> list:
     return missing
 
 
-def _run(work: pathlib.Path, modules: list, timeout_s: float):
+def unexecuted_witnesses(baseline: dict, modules: dict) -> list:
+    """Witnesses of pins on a swept module that did not PASS in that module's baseline.
+
+    ``missing_witnesses`` proves the test exists; this proves it ran (not
+    skipped, not outside the selection) on this platform in this run.
+    """
+    out = []
+    for ident, entry in sorted(baseline.items()):
+        witness = entry.get('witness')
+        if not witness:
+            continue
+        rel = ident.split(' ', 1)[1].split('|', 1)[0]
+        mod = modules.get(rel)
+        if mod is None:
+            continue
+        outcome = (mod.get('baseline_outcomes') or {}).get(witness)
+        if outcome != 'PASS':
+            out.append(f'{ident} -> {witness} ({outcome or "NOT_RUN"})')
+    return out
+
+
+def _git(repo: pathlib.Path, *args) -> str | None:
+    try:
+        r = subprocess.run(['git', *args], cwd=repo, stdin=subprocess.DEVNULL, capture_output=True,
+                           text=True, encoding='utf-8', errors='replace', timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def environment(repo: pathlib.Path) -> dict:
+    """What a verdict is bound to. ``head_sha`` only if ``repo`` is itself a git top level."""
+    top = _git(repo, 'rev-parse', '--show-toplevel')
+    own = top is not None and os.path.normcase(os.path.realpath(top)) == os.path.normcase(os.path.realpath(repo))
+    dirty = _git(repo, 'status', '--porcelain', '--untracked-files=no') if own else None
+    return {'platform': sys.platform, 'os': platform.platform(), 'python': platform.python_version(),
+            'implementation': platform.python_implementation(),
+            'head_sha': _git(repo, 'rev-parse', 'HEAD') if own else None,
+            'tree_dirty': (dirty != '') if dirty is not None else None,
+            'tool_sha256': _sha256(pathlib.Path(__file__).read_bytes()),
+            'runner_sha256': _sha256(RUNNER.read_bytes())}
+
+
+def _run(work: pathlib.Path, tests: list, timeout_s: float, out: pathlib.Path, expect=()):
+    """(returncode or None on timeout, runner record or None)."""
+    if not tests:
+        raise ValueError('EMPTY_SELECTION')          # never hand an empty list to a runner
+    # The worker runs in ``work``: a relative path would be written there and read here.
+    out = pathlib.Path(os.path.abspath(out))
     env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
     env.update(PYTHONPATH='.', PYTHONDONTWRITEBYTECODE='1', PYTHONHASHSEED='0')
+    for stale in (out, out.with_name(out.name + '.part')):
+        if stale.exists():
+            stale.unlink()
+    cmd = [sys.executable, '-B', str(RUNNER), '--out', str(out)]
+    cmd += [f'--expect-module={m}' for m in expect]
     try:
-        r = subprocess.run([sys.executable, '-B', '-m', 'unittest', *modules], cwd=work, env=env,
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8',
-                           errors='replace', timeout=timeout_s)
+        r = subprocess.run([*cmd, '--', *tests], cwd=work, env=env, stdin=subprocess.DEVNULL,
+                           capture_output=True, timeout=timeout_s)
     except subprocess.TimeoutExpired:
-        return None, ''
-    return r.returncode, (r.stdout or '') + (r.stderr or '')
+        return None, None
+    try:
+        record = json.loads(out.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        record = None
+    return r.returncode, record
+
+
+def _module_name(rel: str) -> str:
+    return '.'.join(pathlib.PurePosixPath(rel).with_suffix('').parts)
 
 
 def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_tree=None,
-          confirm: bool = True) -> dict:
+          confirm: bool = True, progress=None) -> dict:
     copy_tree = copy_tree or dk_runner._copy_tree
     plan = []
+    sources = {}
     for rel in modules:
-        source = (repo / rel).read_bytes()
+        source = sources[rel] = (repo / rel).read_bytes()
         for guard in inventory(rel, source):
             for kind in kinds_for(guard):
                 plan.append((rel, guard, kind))
-    result = {'tool': 'guard_sweep', 'python': platform.python_version(), 'platform': sys.platform,
+    env = environment(repo)
+    env_digest = _digest(env)
+    result = {'tool': 'guard_sweep', 'python': env['python'], 'platform': env['platform'],
+              'environment': env, 'env_digest': env_digest, 'verdict_rule': 'W29.1-K7',
               'modules': {}, 'cases': []}
     with tempfile.TemporaryDirectory(prefix='udx_gs_') as tmp:
         works = []
@@ -345,44 +638,101 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
             w.mkdir()
             copy_tree(w)
             works.append(w)
-        baselines = {}
+        records = pathlib.Path(tmp) / 'records'          # outside every work copy
+        records.mkdir()
+        baselines, base_collected = {}, {}
         for rel in modules:
             tests = tests_for(rel, repo)
-            base = classify(*_run(works[0], tests, timeout_s)) if tests else 'NO_TESTS'
-            baselines[rel] = (tests, base)
-            result['modules'][rel] = {'tests': tests, 'baseline': base,
+            expect = [_module_name(rel)]
+            rc, idx, outcomes = None, None, {}
+            if tests:
+                rc, record = _run(works[0], tests, timeout_s, records / 'baseline.json', expect)
+                state = baseline_state(rc, record, expect, env)
+                idx = index_run(record, env) if state == 'PASS' else None
+                outcomes = {k: ev['outcome'] for k, ev in sorted((index_run(record, env) or {}).items())}
+                base_collected[rel] = record.get('collected') if isinstance(record, dict) else None
+            else:
+                state = 'NO_TESTS'
+                base_collected[rel] = None
+            digest = _digest({'tests': tests, 'outcomes': outcomes})
+            baselines[rel] = (tests, state, idx, digest)
+            result['modules'][rel] = {'tests': tests, 'baseline': state, 'baseline_digest': digest,
+                                      'baseline_outcomes': outcomes,
+                                      'baseline_exit_code': rc,
+                                      'source_sha256': _sha256(sources[rel]),
                                       'guards': len({p[1]['key'] for p in plan if p[0] == rel})}
 
         def one(index):
             rel, guard, kind = plan[index]
-            work = works[index % jobs]
-            tests, base = baselines[rel]
+            lane_no = index % jobs
+            work = works[lane_no]
+            tests, base, base_idx, base_digest = baselines[rel]
             rec = {'key': guard['key'], 'kind': kind, 'line': guard['line'], 'condition': guard['condition'],
-                   'form': guard['form']}
+                   'form': guard['form'], 'env_digest': env_digest, 'baseline_digest': base_digest}
             if base != 'PASS':
                 rec['verdict'] = decide(base, None)
                 return rec
             target = dk_runner._inside(work, rel)
             orig = target.read_bytes()
+            if orig != sources[rel]:                      # the work copy must be the swept source
+                raise RuntimeError(f'WORK_COPY_DRIFT: {rel} in {work}')
+            mutated = mutate(orig, guard, kind)
+            rec.update(source_sha256=_sha256(orig), mutant_sha256=_sha256(mutated))
             try:
-                target.write_bytes(mutate(orig, guard, kind))
-                rc, output = _run(work, tests, timeout_s)
-                mutant = classify(rc, output)
-                rec.update(mutant=mutant, verdict=decide(base, mutant))
-                if rec['verdict'] in ('KILLED', 'STRUCTURAL'):
-                    rec['kill_mode'] = {'FAIL_ASSERTION': 'ASSERTION',
-                                        'FAIL_ERROR_IN_TEST': 'ERROR_IN_TEST'}.get(mutant, 'STRUCTURAL')
-                    rec['failing'] = sorted({tid for kind_, tid, structural in failing_tests(output)
-                                             if not structural})
-                if rec['verdict'] == 'KILLED' and confirm:
-                    # W28.1: a kill must reproduce (Shi, Bell, Marinov, ISSTA 2019): the
-                    # failing tests run again, alone, against the same mutant.
-                    again = classify(*_run(work, rec['failing'], timeout_s))
-                    rec['confirmed'] = again in ('FAIL_ASSERTION', 'FAIL_ERROR_IN_TEST')
-                    if not rec['confirmed']:
-                        rec['verdict'] = 'UNRELIABLE'
+                target.write_bytes(mutated)
+                rc, record = _run(work, tests, timeout_s, records / f'm{lane_no}.json', [_module_name(rel)])
+                judged = judge_mutant(base_idx, rc, record, env)
+                rec['mutant'] = judged['mutant']
+                exit_codes = rec['exit_codes'] = {'mutant': rc}       # None: timeout
+                if isinstance(record, dict):              # same selection collected the same tests?
+                    rec['collected_equal'] = record.get('collected') == base_collected[rel]
+                for field in ('failing', 'integrity', 'candidates', 'errors', 'unattributed'):
+                    if judged.get(field):
+                        rec[field if field != 'integrity' else 'integrity_failing'] = judged[field]
+                replay = None
+                if judged['mutant'] == 'CANDIDATE' and confirm:
+                    # W28.1: a kill must reproduce (Shi, Bell, Marinov, ISSTA 2019).
+                    # W29.1: exactly the candidate tests, and the same fingerprint.
+                    requested = sorted({c['test_id'] for c in judged['candidates']})
+                    rrc, rrecord = _run(work, requested, timeout_s, records / f'r{lane_no}.json')
+                    replay, witnesses = judge_replay(judged['candidates'], rrc, rrecord, env)
+                    exit_codes['replay'] = rrc
+                    rec['replay'] = replay
+                    rec['confirmed'] = replay == 'KILLED'
+                    rec['witnesses'] = witnesses
+                    if replay == 'KILLED':
+                        # W29.1 control: same work copy, source restored, witnesses only.
+                        target.write_bytes(orig)
+                        crc, crecord = _run(work, sorted({w['test_id'] for w in witnesses}), timeout_s,
+                                            records / f'c{lane_no}.json')
+                        control, clean = judge_control(witnesses, crc, crecord, env)
+                        exit_codes['control'] = crc
+                        rec['control'] = control
+                        rec['witnesses'] = clean if control == 'CLEAN' else witnesses
+                if judged['mutant'] == 'ERROR_IN_TEST':
+                    # Review record only (cross-family 1208: a confirmed ERROR stays a
+                    # review duty). It never makes a kill, and the verdict stays
+                    # ERROR_IN_TEST, with one exception: a TIMEOUT blocks, like every
+                    # other timeout, so that no ERROR_ONLY pin can cover it.
+                    rec['error_matches_guard'] = error_matches_guard(guard, kind, judged['errors'])
+                    if judged.get('error_candidates') and confirm:
+                        requested = sorted({c['test_id'] for c in judged['error_candidates']})
+                        rrc, rrecord = _run(work, requested, timeout_s, records / f'r{lane_no}.json')
+                        again, same = judge_replay(judged['error_candidates'], rrc, rrecord, env, 'ERROR')
+                        exit_codes['replay'] = rrc
+                        rec['error_replay'] = {'KILLED': 'REPRODUCED'}.get(again, again)
+                        rec['error_reproduced'] = [c['key'] for c in same]
+                        if again == 'TIMEOUT':
+                            replay = 'TIMEOUT'
+                rec['verdict'] = decide(base, judged['mutant'], replay, rec.get('control'))
+                if rec['verdict'] == 'KILLED':
+                    rec['kill_mode'] = 'ASSERTION'
             finally:
                 target.write_bytes(orig)
+            if target.read_bytes() != orig:
+                raise RuntimeError(f'RESTORE_FAILED: {rel} in {work}')
+            if progress:
+                progress(f"{rec['verdict']:13} {kind:7} {guard['key']}")
             return rec
 
         # One thread per work copy: cases of the same copy never run concurrently.
@@ -403,6 +753,12 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
             k = f"{c['kind']} {c['kill_mode']}"
             modes[k] = modes.get(k, 0) + 1
     result['kill_modes'] = dict(sorted(modes.items()))
+    review = {}
+    for c in result['cases']:
+        if c['verdict'] == 'ERROR_IN_TEST':
+            k = f"{c['kind']} matches_guard={c.get('error_matches_guard')} replay={c.get('error_replay')}"
+            review[k] = review.get(k, 0) + 1
+    result['error_in_test_review'] = dict(sorted(review.items()))
     forms = {}
     for c in result['cases']:
         forms[c['form']] = forms.get(c['form'], 0) + 1
@@ -419,7 +775,9 @@ def main(argv=None) -> int:
     p.add_argument('--timeout', type=float, default=180.0)
     p.add_argument('--list', action='store_true', help='print the guard inventory and exit')
     p.add_argument('--no-confirm', action='store_true',
-                   help='do not re-run the failing tests of a kill (faster, weaker; never in CI)')
+                   help='do not re-run the failing tests of a kill (faster; every candidate is UNCONFIRMED, '
+                        'a non-kill; never in CI)')
+    p.add_argument('--progress', action='store_true', help='one line per finished mutant on stderr')
     args = p.parse_args(argv)
     if args.list:
         for rel in args.modules:
@@ -432,14 +790,26 @@ def main(argv=None) -> int:
     witnesses = missing_witnesses(baseline)
     for item in witnesses:
         print(f'  MISSING_WITNESS {item}')
-    result = sweep(args.modules, args.jobs, args.timeout, confirm=not args.no_confirm)
+    progress = (lambda line: print(line, file=sys.stderr, flush=True)) if args.progress else None
+    result = sweep(args.modules, args.jobs, args.timeout, confirm=not args.no_confirm, progress=progress)
     result['confirm_kills'] = not args.no_confirm
     survivors = not_killed(result['cases'])
     result.update(compare(survivors, baseline))
     result['missing_witnesses'] = witnesses
-    blocking = [c for c in result['cases'] if c['verdict'] in ('TIMEOUT', 'BASELINE_RED')]
+    unexecuted = unexecuted_witnesses(baseline, result['modules'])
+    result['unexecuted_witnesses'] = unexecuted
+    for item in unexecuted:
+        print(f'  UNEXECUTED_WITNESS {item}')
+    mismatched = pin_class_mismatches(result['cases'], baseline)
+    result['pin_class_mismatches'] = mismatched
+    for item in mismatched:
+        print(f'  PIN_CLASS_MISMATCH {item}')
+    blocking = [c for c in result['cases'] if c['verdict'] in BLOCKING]
     result['ok'] = not result['new_survivors'] and not result['stale_baseline'] and not blocking \
-        and not witnesses and bool(result['cases'])
+        and not witnesses and not unexecuted and not mismatched and bool(result['cases'])
+    for rel, mod in sorted(result['modules'].items()):
+        if mod['baseline'] != 'PASS':
+            print(f"  BASELINE {mod['baseline']} {rel} (exit code {mod['baseline_exit_code']})")
     for c in result['cases']:
         if c['verdict'] != 'KILLED':
             ident = f"{c['kind']} {c['key']}"
