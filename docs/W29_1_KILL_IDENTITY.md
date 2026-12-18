@@ -33,7 +33,16 @@ of the original and the mutated source, the module's baseline digest and the
 environment digest (platform, OS, Python, head SHA, tree dirty, tool and
 runner SHA-256). An `EQUIVALENT` pin's witness must have passed in this run.
 
-`ERROR_IN_TEST` cases are re-run as well, for the record only:
+The worker's exit code must agree with its record (0 if tests ran and nothing
+failed, else 1). The record is written before the process ends, so an `atexit`
+hook or a native crash during shutdown is visible only in the exit code. A
+baseline with any other exit code than 0 is `RED`; a mutant run that disagrees
+is `INCOMPLETE` (`STRUCTURAL`), a re-run or control that disagrees leaves the
+candidate `UNVERIFIED`. The result JSON carries the exit codes
+(`baseline_exit_code`, `exit_codes`).
+
+`ERROR_IN_TEST` cases are re-run as well, for the record only, except that a
+`TIMEOUT` of this re-run blocks (no `ERROR_ONLY` pin covers it):
 `error_replay` (REPRODUCED / UNRELIABLE / ...) and `error_matches_guard`
 (UNTYPED: the handler's own type escaped; REFUSE of a raise guard: the guard's
 own exception was raised on a positive path).

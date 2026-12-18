@@ -64,7 +64,7 @@ class Attribution(unittest.TestCase):
         for kw, want in (({}, 'PASS'), ({'failures': (BEHAVIOUR,)}, 'CANDIDATE'),
                          ({'errors': (BEHAVIOUR,)}, 'ERROR_IN_TEST')):
             with self.subTest(kw=kw):
-                judged = gs.judge_mutant(BASE, 1, record(**kw))
+                judged = gs.judge_mutant(BASE, 1 if kw else 0, record(**kw))    # the runner's exit code
                 self.assertEqual((judged['mutant'], judged['integrity']), (want, []))
         self.assertEqual(gs.judge_mutant(BASE, None, None), {'mutant': 'TIMEOUT'})
         self.assertEqual(gs.judge_mutant(BASE, 1, None), {'mutant': 'INCOMPLETE'})

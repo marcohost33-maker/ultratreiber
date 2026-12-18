@@ -140,6 +140,62 @@
    "alt": "_BIGINT = re.compile(r'(?<![\\w.])\\d{4,}(?![\\w.])')",
    "neu": "_BIGINT = re.compile(r'(?<![\\w.])\\d+(?![\\w.])')",
    "test": "tests/test_w29_1_kill_identity.py::ReviewCounterexamplesEndToEnd::test_failure_whose_reason_changes_on_rerun_is_unreliable"
+  },
+  {
+   "name": "W29.1-DK20 Grundlinie mit Exit-Code ungleich 0 und gruenen Ereignissen gilt als PASS",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if rc != 0 or any(ev['outcome'] in _FAILURES for ev in idx.values()):\n",
+   "neu": "    if any(ev['outcome'] in _FAILURES for ev in idx.values()):\n",
+   "test": "tests/test_w29_1_kill_identity.py::ReviewCounterexamplesEndToEnd::test_green_events_with_a_dying_process_are_a_red_baseline"
+  },
+  {
+   "name": "W29.1-DK21 TIMEOUT des ERROR-Wiederholungslaufs wird von einem ERROR_ONLY-Pin verdeckt",
+   "datei": "tools/guard_sweep.py",
+   "alt": "                        if again == 'TIMEOUT':\n",
+   "neu": "                        if False:\n",
+   "test": "tests/test_w29_1_kill_identity.py::ReviewCounterexamplesEndToEnd::test_timeout_of_the_error_rerun_blocks_despite_an_error_only_pin"
+  },
+  {
+   "name": "W29.1-DK22 jeder ERROR-Wiederholungslauf blockiert (zu streng, Positivkontrolle)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "                        if again == 'TIMEOUT':\n",
+   "neu": "                        if True:\n",
+   "test": "tests/test_w29_1_kill_identity.py::ReviewCounterexamplesEndToEnd::test_reproduced_error_stays_coverable_by_an_error_only_pin"
+  },
+  {
+   "name": "W29.1-DK23 Mutantenlauf: widersprechender Exit-Code wird fallengelassen",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if idx is None or not exit_code_fits(rc, record, idx):\n",
+   "neu": "    if idx is None:\n",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_exit_code_that_contradicts_the_record_is_no_evidence"
+  },
+  {
+   "name": "W29.1-DK24 Wiederholungslauf: widersprechender Exit-Code wird fallengelassen",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if witnesses and not exit_code_fits(rc, record, idx):\n",
+   "neu": "    if False:\n",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_exit_code_that_contradicts_the_record_is_no_evidence"
+  },
+  {
+   "name": "W29.1-DK25 Kontrolllauf: widersprechender Exit-Code wird fallengelassen",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if not exit_code_fits(rc, record, idx):\n        return 'DIRTY', []\n",
+   "neu": "",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_exit_code_that_contradicts_the_record_is_no_evidence"
+  },
+  {
+   "name": "W29.1-DK26 Kontrolllauf verlangt Exit-Code 0 (zu streng, Positivkontrolle)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if not exit_code_fits(rc, record, idx):\n        return 'DIRTY', []\n",
+   "neu": "    if rc != 0:\n        return 'DIRTY', []\n",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_control_with_a_dropped_witness_exits_1_and_stays_clean"
+  },
+  {
+   "name": "W29.1-DK27 Record-Pfad nicht absolut gemacht (Schreiber und Leser getrennt)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    out = pathlib.Path(os.path.abspath(out))\n",
+   "neu": "",
+   "test": "tests/test_w29_1_kill_identity.py::StructuredRunner::test_relative_record_path_is_read_where_it_was_written"
   }
  ]
 }

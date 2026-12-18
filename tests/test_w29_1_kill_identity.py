@@ -15,12 +15,15 @@ or the pure judges of tools/guard_sweep.py:
 """
 from __future__ import annotations
 
-import os
+import contextlib
+import io
+import json
 import pathlib
 import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -191,6 +194,38 @@ class PureJudges(unittest.TestCase):
         self.assertEqual(gs.baseline_state(0, rec(ev(T + 'test_a'), modules_loaded={'udx_ref.m': False}),
                                            ['udx_ref.m'], ENV), 'NOT_REACHED')
 
+    # The exit codes below: 1 = the runner's own "not green"; 3 = an abort (Windows) or an
+    # atexit hook; -11 = SIGSEGV (POSIX); 0xC0000005 = access violation (Windows).
+
+    def test_nonzero_exit_code_is_never_a_green_baseline(self):
+        green = rec(ev(T + 'test_a'))
+        self.assertEqual(gs.baseline_state(0, green, ['udx_ref.m'], ENV), 'PASS')       # positive control
+        for rc in (1, 3, -11, 0xC0000005):
+            with self.subTest(rc=rc):
+                self.assertEqual(gs.baseline_state(rc, green, ['udx_ref.m'], ENV), 'RED')
+
+    def test_exit_code_that_contradicts_the_record_is_no_evidence(self):
+        fail, green, error = rec(ev(T + 'test_a', 'FAIL')), rec(ev(T + 'test_a')), rec(ev(T + 'test_a', 'ERROR'))
+        self.assertEqual(judge(fail, fail), 'KILLED')                                   # positive controls
+        self.assertEqual(judge(green, None, rc=0), 'SURVIVED')
+        for rc in (3, -11, 0xC0000005):
+            with self.subTest(rc=rc):
+                self.assertEqual(judge(green, None, rc=rc), 'STRUCTURAL')
+                self.assertEqual(judge(error, None, rc=rc), 'STRUCTURAL')
+                self.assertEqual(judge(fail, fail, rc=rc), 'STRUCTURAL')
+                self.assertEqual(judge(fail, fail, rrc=rc), 'UNVERIFIED')
+                self.assertEqual(judge(fail, fail, crc=rc), 'UNVERIFIED')
+        self.assertEqual(judge(green, None, rc=1), 'STRUCTURAL')     # not green, but nothing recorded
+        self.assertEqual(judge(fail, fail, rc=0), 'STRUCTURAL')      # 0 over a recorded failure
+        self.assertEqual(judge(fail, fail, rrc=0), 'UNVERIFIED')
+        self.assertEqual(judge(fail, fail, crc=1), 'UNVERIFIED')     # control green, exit code not
+
+    def test_control_with_a_dropped_witness_exits_1_and_stays_clean(self):
+        # Over-strict counterpart: demanding exit code 0 of the control would lose this kill.
+        mutant = rec(ev(T + 'test_a', 'FAIL'), ev(T + 'test_b', 'FAIL'))
+        control = rec(ev(T + 'test_a'), ev(T + 'test_b', 'FAIL'))
+        self.assertEqual(judge(mutant, mutant, control_record=control, crc=1), 'KILLED')
+
     def test_pin_class_must_fit_the_verdict(self):
         pins = {'ADMIT k1': {'class': 'ERROR_ONLY'}, 'ADMIT k2': {'class': 'ERROR_ONLY'},
                 'ADMIT k3': {'class': 'DEFENSE_IN_DEPTH'}, 'ADMIT k4': {'class': 'DEFENSE_IN_DEPTH'}}
@@ -344,11 +379,19 @@ class StructuredRunner(unittest.TestCase):
 
     def test_relative_record_path_is_read_where_it_was_written(self):
         # The worker runs in the work copy; a relative path must not split writer and reader.
-        rel = pathlib.Path(os.path.relpath(pathlib.Path(self._tmp.name) / 'rel.json'))
-        rc, record = gs._run(self.repo, ['tests.test_m.T.test_pass'], 60.0, rel)
-        self.assertIsNotNone(record)
-        self.assertEqual((rc, record['tests_run']), (0, 1))
-        self.assertFalse((self.repo / rel).exists())
+        # The target lies below the caller's directory: a path with '..' can name the same
+        # file from both places (Linux CI), and relpath cannot cross drives (Windows CI,
+        # checkout on D:, TEMP on C:). No chdir: that would be process-wide state.
+        caller = pathlib.Path.cwd()
+        with tempfile.TemporaryDirectory(prefix='udx_rel_', dir=caller) as tmp:
+            target = pathlib.Path(tmp) / 'rel.json'
+            rel = target.relative_to(caller)
+            self.assertNotEqual(target.resolve(), (self.repo / rel).resolve())
+            rc, record = gs._run(self.repo, ['tests.test_m.T.test_pass'], 60.0, rel)
+            self.assertIsNotNone(record)
+            self.assertEqual((rc, record['tests_run']), (0, 1))
+            self.assertTrue(target.is_file())
+            self.assertFalse((self.repo / rel).exists())
 
     def test_empty_selection_is_refused(self):
         with self.assertRaisesRegex(ValueError, 'EMPTY_SELECTION'):
@@ -437,10 +480,104 @@ class T(unittest.TestCase):
 """
 
 
+# REFUSE makes the positive test raise (no assertion): ERROR_IN_TEST. From run
+# HANG_FROM on, the same error path hangs instead, as a mutant that corrupts
+# shared state would.
+HANG_TESTS = """import pathlib, time, unittest
+from udx_ref.m import check, E
+
+COUNTER = pathlib.Path(COUNTER_PATH)
+
+
+class T(unittest.TestCase):
+    def test_negative(self):
+        with self.assertRaises(E):
+            check(-1)
+
+    def test_positive(self):
+        try:
+            check(1)
+        except E:
+            n = int(COUNTER.read_text()) + 1 if COUNTER.exists() else 1
+            COUNTER.write_text(str(n))
+            if n >= HANG_FROM:
+                time.sleep(60)
+            raise
+"""
+
+# Every test passes and the record is complete; the process then dies in its
+# exit path, as a native crash during interpreter shutdown would.
+EXIT_TESTS = """import atexit, os, unittest
+from udx_ref.m import check, E
+
+atexit.register(os._exit, 3)
+
+
+class T(unittest.TestCase):
+    def test_negative(self):
+        with self.assertRaises(E):
+            check(-1)
+
+    def test_positive(self):
+        self.assertEqual(check(1), 1)
+"""
+
+
 class ReviewCounterexamplesEndToEnd(unittest.TestCase):
     def _sweep(self, repo):
         return gs.sweep(['udx_ref/m.py'], 1, 60.0, repo=repo,
                         copy_tree=lambda dest: shutil.copytree(repo, dest, dirs_exist_ok=True))
+
+    def _hang_sweep(self, hang_from):
+        real_run = gs._run
+
+        def run(work, tests, timeout_s, out, expect=()):
+            # A real worker and a real subprocess timeout; only the re-run's limit is
+            # short, so that the test does not wait a minute for the hang. A slow
+            # machine can only time out earlier, which is the same outcome.
+            short = hang_from == 2 and out.name.startswith('r') and tests == [T + 'test_positive']
+            return real_run(work, tests, 4.0 if short else timeout_s, out, expect)
+
+        with tempfile.TemporaryDirectory(prefix='udx_gs10_') as tmp:
+            text = HANG_TESTS.replace('COUNTER_PATH', repr(str(pathlib.Path(tmp) / 'runs.txt')))
+            repo = _tree(tmp, FORGER_MOD, text.replace('HANG_FROM', str(hang_from)))
+            with mock.patch.object(gs, '_run', run):
+                return self._sweep(repo)
+
+    def _main_with_error_only_pin(self, result):
+        refuse, = [c for c in result['cases'] if c['kind'] == 'REFUSE']
+        pin = {'kind': 'REFUSE', 'key': refuse['key'], 'class': 'ERROR_ONLY', 'reason': 'x', 'review': 'OPEN'}
+        with tempfile.TemporaryDirectory(prefix='udx_gs11_') as tmp:
+            path = pathlib.Path(tmp) / 'pins.json'
+            path.write_text(json.dumps({'accepted_survivors': [pin]}), encoding='utf-8')
+            with mock.patch.object(gs, 'sweep', return_value=result), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                return gs.main(['udx_ref/m.py', '--baseline', str(path)])
+
+    def test_timeout_of_the_error_rerun_blocks_despite_an_error_only_pin(self):
+        result = self._hang_sweep(2)
+        case = {c['kind']: c for c in result['cases']}
+        self.assertEqual(case['ADMIT']['verdict'], 'KILLED')
+        refuse = case['REFUSE']
+        self.assertEqual((refuse['mutant'], refuse['error_replay'], refuse['verdict']),
+                         ('ERROR_IN_TEST', 'TIMEOUT', 'TIMEOUT'))
+        self.assertEqual(refuse['exit_codes'], {'mutant': 1, 'replay': None})
+        self.assertEqual(self._main_with_error_only_pin(result), 1)
+
+    def test_reproduced_error_stays_coverable_by_an_error_only_pin(self):
+        # Positive control of the test above: same tree, same pin, no hang.
+        result = self._hang_sweep(99)
+        refuse = {c['kind']: c for c in result['cases']}['REFUSE']
+        self.assertEqual((refuse['error_replay'], refuse['verdict']), ('REPRODUCED', 'ERROR_IN_TEST'))
+        self.assertEqual(self._main_with_error_only_pin(result), 0)
+
+    def test_green_events_with_a_dying_process_are_a_red_baseline(self):
+        with tempfile.TemporaryDirectory(prefix='udx_gs12_') as tmp:
+            result = self._sweep(_tree(tmp, FORGER_MOD, EXIT_TESTS))
+        mod = result['modules']['udx_ref/m.py']
+        self.assertEqual(set(mod['baseline_outcomes'].values()), {'PASS'})
+        self.assertEqual((mod['baseline'], mod['baseline_exit_code']), ('RED', 3))
+        self.assertEqual({c['verdict'] for c in result['cases']}, {'BASELINE_RED'})
 
     def test_forged_summary_is_structural_not_killed(self):
         with tempfile.TemporaryDirectory(prefix='udx_gs6_') as tmp:

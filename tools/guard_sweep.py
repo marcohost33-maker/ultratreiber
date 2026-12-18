@@ -312,12 +312,27 @@ def index_run(record, env: dict | None = None) -> dict | None:
     return out
 
 
+def exit_code_fits(rc, record: dict, idx: dict) -> bool:
+    """Does the worker's exit code agree with the record it wrote? Pure.
+
+    The runner returns 0 if tests ran and nothing failed, else 1, and it writes
+    the record *before* the process ends. Anything else (an ``atexit`` hook, a
+    native crash or a failed flush after the record, 0 over a recorded failure)
+    means the process did not end the way the record says: no evidence.
+    Agreement, not zero: a control run may hold a dropped witness, and then
+    ``1`` is the correct exit code.
+    """
+    green = bool(record.get('tests_run')) and not any(ev['outcome'] in _FAILURES for ev in idx.values())
+    return type(rc) is int and rc == (0 if green else 1)
+
+
 def baseline_state(rc, record, expect_modules=(), env: dict | None = None) -> str:
     """PASS, or why the baseline of a module carries no result.
 
     TIMEOUT; INCOMPLETE (no valid record); NO_TESTS (nothing ran); RED (any
     FAIL / ERROR / XPASS, integrity tests and fixtures included: a stale pin must
-    turn the baseline red); NOT_REACHED (the swept module was never imported).
+    turn the baseline red; also every non-zero exit code, whatever the events
+    say); NOT_REACHED (the swept module was never imported).
     """
     if rc is None:
         return 'TIMEOUT'
@@ -326,7 +341,7 @@ def baseline_state(rc, record, expect_modules=(), env: dict | None = None) -> st
         return 'INCOMPLETE'
     if not idx or not record.get('tests_run'):
         return 'NO_TESTS'
-    if any(ev['outcome'] in _FAILURES for ev in idx.values()):
+    if rc != 0 or any(ev['outcome'] in _FAILURES for ev in idx.values()):
         return 'RED'
     loaded = record.get('modules_loaded') or {}
     if any(loaded.get(m) is not True for m in expect_modules):
@@ -346,12 +361,12 @@ def judge_mutant(base_idx: dict, rc, record, env: dict | None = None) -> dict:
     CANDIDATE (at least one kill candidate, needs the re-run), ERROR_IN_TEST,
     UNVERIFIED. A candidate is a non-structural, non-integrity event with
     outcome FAIL, origin ``test`` and a fingerprint whose key was PASS in
-    ``base_idx``.
+    ``base_idx``. INCOMPLETE also covers an exit code that contradicts the record.
     """
     if rc is None:
         return {'mutant': 'TIMEOUT'}
     idx = index_run(record, env)
-    if idx is None:
+    if idx is None or not exit_code_fits(rc, record, idx):
         return {'mutant': 'INCOMPLETE'}
     bad = [ev for ev in idx.values() if ev['outcome'] in _FAILURES]
     integrity = sorted({ev['test_id'] for ev in bad if ev['test_id'] in INTEGRITY_ONLY_TESTS})
@@ -400,6 +415,8 @@ def judge_replay(candidates: list, rc, record, env: dict | None = None, outcome:
     witnesses = [c for c in candidates
                  if (idx.get(c['key']) or {}).get('outcome') == outcome
                  and idx[c['key']].get('fingerprint') == c['fingerprint']]
+    if witnesses and not exit_code_fits(rc, record, idx):
+        return 'UNVERIFIED', []
     return ('KILLED' if witnesses else 'UNRELIABLE'), witnesses
 
 
@@ -410,7 +427,8 @@ def judge_control(witnesses: list, rc, record, env: dict | None = None) -> tuple
     work copy right after the re-run. A witness whose key does not PASS there
     failed for a reason that is not the mutant (state left in the work copy, a
     machine-wide resource, a deterministic flake): it is dropped. CLEAN needs at
-    least one witness that passes, in a record of exactly the requested tests.
+    least one witness that passes, in a record of exactly the requested tests
+    whose exit code agrees with it.
     """
     if not witnesses:
         return 'DIRTY', []
@@ -421,6 +439,8 @@ def judge_control(witnesses: list, rc, record, env: dict | None = None) -> tuple
         return 'DIRTY', []
     requested = {w['test_id'] for w in witnesses}
     if {ev['test_id'] for ev in idx.values()} != requested or set(record.get('collected') or ()) != requested:
+        return 'DIRTY', []
+    if not exit_code_fits(rc, record, idx):
         return 'DIRTY', []
     clean = [w for w in witnesses if (idx.get(w['key']) or {}).get('outcome') == 'PASS']
     return ('CLEAN' if clean else 'DIRTY'), clean
@@ -624,7 +644,7 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
         for rel in modules:
             tests = tests_for(rel, repo)
             expect = [_module_name(rel)]
-            idx, outcomes = None, {}
+            rc, idx, outcomes = None, None, {}
             if tests:
                 rc, record = _run(works[0], tests, timeout_s, records / 'baseline.json', expect)
                 state = baseline_state(rc, record, expect, env)
@@ -638,6 +658,7 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
             baselines[rel] = (tests, state, idx, digest)
             result['modules'][rel] = {'tests': tests, 'baseline': state, 'baseline_digest': digest,
                                       'baseline_outcomes': outcomes,
+                                      'baseline_exit_code': rc,
                                       'source_sha256': _sha256(sources[rel]),
                                       'guards': len({p[1]['key'] for p in plan if p[0] == rel})}
 
@@ -662,6 +683,7 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
                 rc, record = _run(work, tests, timeout_s, records / f'm{lane_no}.json', [_module_name(rel)])
                 judged = judge_mutant(base_idx, rc, record, env)
                 rec['mutant'] = judged['mutant']
+                exit_codes = rec['exit_codes'] = {'mutant': rc}       # None: timeout
                 if isinstance(record, dict):              # same selection collected the same tests?
                     rec['collected_equal'] = record.get('collected') == base_collected[rel]
                 for field in ('failing', 'integrity', 'candidates', 'errors', 'unattributed'):
@@ -674,6 +696,7 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
                     requested = sorted({c['test_id'] for c in judged['candidates']})
                     rrc, rrecord = _run(work, requested, timeout_s, records / f'r{lane_no}.json')
                     replay, witnesses = judge_replay(judged['candidates'], rrc, rrecord, env)
+                    exit_codes['replay'] = rrc
                     rec['replay'] = replay
                     rec['confirmed'] = replay == 'KILLED'
                     rec['witnesses'] = witnesses
@@ -683,18 +706,24 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
                         crc, crecord = _run(work, sorted({w['test_id'] for w in witnesses}), timeout_s,
                                             records / f'c{lane_no}.json')
                         control, clean = judge_control(witnesses, crc, crecord, env)
+                        exit_codes['control'] = crc
                         rec['control'] = control
                         rec['witnesses'] = clean if control == 'CLEAN' else witnesses
                 if judged['mutant'] == 'ERROR_IN_TEST':
                     # Review record only (cross-family 1208: a confirmed ERROR stays a
-                    # review duty). The verdict stays ERROR_IN_TEST whatever happens here.
+                    # review duty). It never makes a kill, and the verdict stays
+                    # ERROR_IN_TEST, with one exception: a TIMEOUT blocks, like every
+                    # other timeout, so that no ERROR_ONLY pin can cover it.
                     rec['error_matches_guard'] = error_matches_guard(guard, kind, judged['errors'])
                     if judged.get('error_candidates') and confirm:
                         requested = sorted({c['test_id'] for c in judged['error_candidates']})
                         rrc, rrecord = _run(work, requested, timeout_s, records / f'r{lane_no}.json')
                         again, same = judge_replay(judged['error_candidates'], rrc, rrecord, env, 'ERROR')
+                        exit_codes['replay'] = rrc
                         rec['error_replay'] = {'KILLED': 'REPRODUCED'}.get(again, again)
                         rec['error_reproduced'] = [c['key'] for c in same]
+                        if again == 'TIMEOUT':
+                            replay = 'TIMEOUT'
                 rec['verdict'] = decide(base, judged['mutant'], replay, rec.get('control'))
                 if rec['verdict'] == 'KILLED':
                     rec['kill_mode'] = 'ASSERTION'
@@ -780,7 +809,7 @@ def main(argv=None) -> int:
         and not witnesses and not unexecuted and not mismatched and bool(result['cases'])
     for rel, mod in sorted(result['modules'].items()):
         if mod['baseline'] != 'PASS':
-            print(f"  BASELINE {mod['baseline']} {rel}")
+            print(f"  BASELINE {mod['baseline']} {rel} (exit code {mod['baseline_exit_code']})")
     for c in result['cases']:
         if c['verdict'] != 'KILLED':
             ident = f"{c['kind']} {c['key']}"
