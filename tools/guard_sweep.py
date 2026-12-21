@@ -424,7 +424,7 @@ def judge_mutant(base_idx: dict, rc, record, env: dict | None = None) -> dict:
         return out
     candidates = [_brief(ev) for ev in behav
                   if ev['outcome'] == 'FAIL' and ev.get('origin') == 'test'
-                  and (base_idx.get(ev['key']) or {}).get('test_id') == ev['test_id']
+                  and (base_idx.get(ev['key']) or ev)['test_id'] == ev['test_id']      # same parent, if known
                   and (base_idx.get(ev['key']) or {}).get('outcome') == 'PASS']
     if candidates:
         out.update(mutant='CANDIDATE', candidates=sorted(candidates, key=lambda c: c['key']))

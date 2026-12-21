@@ -88,7 +88,7 @@
   {
    "name": "W29.2-DK12 Zeuge mit fremder Elternkennung wird Kandidat",
    "datei": "tools/guard_sweep.py",
-   "alt": "                  and (base_idx.get(ev['key']) or {}).get('test_id') == ev['test_id']\n",
+   "alt": "                  and (base_idx.get(ev['key']) or ev)['test_id'] == ev['test_id']      # same parent, if known\n",
    "neu": "",
    "test": "tests/test_w29_1_kill_identity.py::EvidenceCompletenessTests::test_baseline_witness_cannot_change_parent"
   },
