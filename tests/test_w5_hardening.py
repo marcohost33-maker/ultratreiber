@@ -13,6 +13,7 @@ import uuid
 
 from udx_ref.core import (Broker, FixtureAdapter, ObjectMetadata, PeerIdentity,
                           Policy, Refusal, MAX_AUDIT, decode_response, decode_request, VERSION)
+from tests._outcome import refused
 from udx_ref.linux_ipc import supported, request_on_socket, HEADER, MAX_WORKERS
 
 RID='00000000-0000-4000-8000-000000000001'
@@ -55,7 +56,7 @@ class CoreSecurity(unittest.TestCase):
              sample_response(code='OK',status='MAYBE'),
              sample_response(request_id='not-a-uuid')]
         for raw in bad:
-            with self.subTest(raw=raw),self.assertRaises(Refusal):
+            with self.subTest(raw=raw),refused(self,Refusal,'^INVALID_RESPONSE$'):
                 decode_response(raw)
     def test_metadata_response_rejects_extra_fields_and_object_swap(self):
         with self.assertRaises(Refusal) as extra:

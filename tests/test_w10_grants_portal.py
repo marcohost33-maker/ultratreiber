@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 import uuid
+from tests._outcome import accepted, refused
 from udx_ref.sealed_snapshot import sealing_available
 from udx_ref.durable_grants import DurableGrantStore,GrantDenied
 from udx_ref.portal_request import PortalRequest,PortalFlowError
@@ -37,13 +38,13 @@ class DurableGrantTests(unittest.TestCase):
                                 request_id=kwargs.pop('request_id',str(uuid.uuid4())),**kwargs)
     def test_one_use(self):
         g=self.issue();request=str(uuid.uuid4());self.claim(g,request_id=request)
-        self.store.finish(g,request)
+        with accepted(self,GrantDenied):self.store.finish(g,request)
         self.assertEqual(self.store.state(g),'COMPLETED')
         with self.assertRaisesRegex(GrantDenied,'NOT_ISSUED'):self.claim(g)
     def test_cross_grant_same_request_id_rejected(self):
         g1=self.issue();g2=self.issue();rid=str(uuid.uuid4())
         self.claim(g1,request_id=rid)
-        with self.assertRaisesRegex(GrantDenied,'REQUEST_REPLAY'):
+        with refused(self,GrantDenied,'REQUEST_REPLAY'):
             self.claim(g2,request_id=rid)
         self.assertEqual(self.store.state(g2),'ISSUED')
     def test_revoke_before_claim(self):
@@ -161,8 +162,10 @@ class PortalFlowTests(unittest.TestCase):
         self.req=PortalRequest(caller_unique=':1.45',portal_owner_unique=':1.9',clock=lambda:self.now[0])
     def good(self):return dict(sender_unique=':1.9',signal_path=self.req.handle,response_code=0,results={'uris':['file:///tmp/selected.txt']})
     def test_valid_correlated_result_not_grant(self):
-        self.req.bind_handle(self.req.handle)
-        self.assertEqual(self.req.receive(**self.good()),'file:///tmp/selected.txt')
+        with accepted(self,PortalFlowError):
+            self.req.bind_handle(self.req.handle)
+            uri=self.req.receive(**self.good())
+        self.assertEqual(uri,'file:///tmp/selected.txt')
         self.assertEqual(self.req.state,'RESULT_OBSERVED')
     def test_wrong_sender_rejected(self):
         self.req.bind_handle(self.req.handle);e=self.good();e['sender_unique']=':1.10'
@@ -174,7 +177,8 @@ class PortalFlowTests(unittest.TestCase):
         self.req.bind_handle(self.req.handle);e=self.good();e['signal_path']='/org/freedesktop/portal/desktop/request/1_45/other'
         with self.assertRaisesRegex(PortalFlowError,'PROVENANCE_MISMATCH'):self.req.receive(**e)
     def test_late_response_after_cancel(self):
-        self.req.bind_handle(self.req.handle);self.req.cancel()
+        self.req.bind_handle(self.req.handle)
+        with accepted(self,PortalFlowError):self.req.cancel()
         with self.assertRaisesRegex(PortalFlowError,'NOT_EXPECTING_RESPONSE'):self.req.receive(**self.good())
     def test_timeout(self):
         self.req.bind_handle(self.req.handle);self.now[0]=500
@@ -184,7 +188,7 @@ class PortalFlowTests(unittest.TestCase):
         with self.assertRaisesRegex(PortalFlowError,'NOT_EXPECTING_RESPONSE'):self.req.receive(**self.good())
     def test_deny_portal_cancel(self):
         self.req.bind_handle(self.req.handle);e=self.good();e['response_code']=1
-        with self.assertRaisesRegex(PortalFlowError,'DENIED_OR_MALFORMED'):self.req.receive(**e)
+        with refused(self,PortalFlowError,'DENIED_OR_MALFORMED'):self.req.receive(**e)
     def test_untrusted_json_not_admissible_proof(self):
         self.assertNotIn('approved',self.req.request_options)
         self.assertEqual(self.req.request_options['writable'],False)

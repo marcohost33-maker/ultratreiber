@@ -32,6 +32,7 @@ import tempfile
 import unittest
 import uuid
 
+from tests._outcome import refused
 from udx_ref import fd_handoff, fd_reader
 from udx_ref.portal_request import PortalFlowError, PortalRequest
 from udx_ref.preview_gate import GateError, PreviewGate
@@ -71,7 +72,7 @@ class PortalClockExtremes(unittest.TestCase):
         self.assertEqual(float(FLOAT_EDGE - 1), sys.float_info.max)
         with self.assertRaises(OverflowError):
             float(FLOAT_EDGE - 1 + 300)
-        with self.assertRaisesRegex(PortalFlowError, '^BAD_CLOCK$'):
+        with refused(self, PortalFlowError, '^BAD_CLOCK$'):
             _portal(FLOAT_EDGE - 1)
 
     def test_positive_controls_at_the_edge(self):
@@ -103,7 +104,7 @@ class PreviewGateClockExtremes(unittest.TestCase):
 
     def test_int_beyond_float_range_is_clock_anomaly_not_overflow(self):
         for now in (10**400, FLOAT_EDGE):
-            with self.subTest(now=now), self.assertRaisesRegex(GateError, '^CLOCK_ANOMALY$'):
+            with self.subTest(now=now), refused(self, GateError, '^CLOCK_ANOMALY$'):
                 self._issue(now)
         self.assertTrue(self._issue(int(sys.float_info.max)))                  # positive control
 

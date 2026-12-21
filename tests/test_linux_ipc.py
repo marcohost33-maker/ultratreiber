@@ -11,7 +11,8 @@ import time
 import unittest
 import uuid
 
-from udx_ref.core import MAX_MESSAGE_BYTES, VERSION
+from tests._outcome import accepted, refused
+from udx_ref.core import MAX_MESSAGE_BYTES, Refusal, VERSION
 from udx_ref.linux_ipc import request_on_socket, supported, HEADER
 
 def _reap_child(proc):
@@ -152,7 +153,9 @@ class StartupSecurity(unittest.TestCase):
                     time.sleep(0.01)
                 self.assertTrue(sock.exists())
                 obj = {'version':VERSION,'request_id':str(uuid.uuid4()),'capability':'device.capabilities.list','params':{}}
-                self.assertEqual(request_on_socket(sock,json.dumps(obj).encode())['code'],'OK')
+                with accepted(self,Refusal,PermissionError,ValueError,TimeoutError):
+                    reply=request_on_socket(sock,json.dumps(obj).encode())
+                self.assertEqual(reply['code'],'OK')
                 out,err=proc.communicate(timeout=3)
                 self.assertEqual(proc.returncode,0,err.decode())
                 self.assertFalse(os.path.lexists(sock))
@@ -164,5 +167,5 @@ class StartupSecurity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             os.chmod(folder,0o700)
             path=Path(folder)/'udx.sock'; path.write_text('do not overwrite')
-            with self.assertRaises(FileExistsError):serve_forever(folder, max_connections=1)
+            with refused(self,FileExistsError):serve_forever(folder, max_connections=1)
             self.assertEqual(path.read_text(),'do not overwrite')

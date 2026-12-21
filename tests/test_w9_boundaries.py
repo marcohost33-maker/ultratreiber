@@ -7,6 +7,7 @@ import socket
 import tempfile
 import unittest
 import uuid
+from tests._outcome import accepted, refused
 from udx_ref.sealed_snapshot import sealing_available
 from udx_ref.credentialed_handoff import (
     available, credentialed_pair, _receive, send_readonly_request, process_one,
@@ -20,7 +21,7 @@ class CredentialedTests(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory(prefix='udx-w9-')
         self.path = pathlib.Path(self.dir.name) / 'data'
         self.path.write_bytes(b'w9-ephemeral')
-        self.a,self.b=credentialed_pair()
+        with accepted(self,HandoffError):self.a,self.b=credentialed_pair()
         self.request_id=str(uuid.uuid4())
     def tearDown(self):
         self.a.close(); self.b.close(); self.dir.cleanup()
@@ -30,10 +31,12 @@ class CredentialedTests(unittest.TestCase):
         finally:os.close(fd)
     @unittest.skipUnless(sealing_available(), 'W28: the server side needs a sealed snapshot (fcntl seal constants)')
     def test_valid_message_credentials_and_reply(self):
-        self.transfer()
-        result=process_one(self.b,expected_sender_uid=os.getuid(),source_owner_uid=os.getuid())
+        with accepted(self,HandoffError):
+            self.transfer()
+            result=process_one(self.b,expected_sender_uid=os.getuid(),source_owner_uid=os.getuid())
+            reply=read_verified_reply(self.a, expected_worker_uid=os.getuid(),request_id=self.request_id)
         self.assertEqual(result['size'],len(b'w9-ephemeral'))
-        self.assertEqual(read_verified_reply(self.a, expected_worker_uid=os.getuid(),request_id=self.request_id),result)
+        self.assertEqual(reply,result)
     def test_bad_sender_uid_rejected(self):
         self.transfer()
         with self.assertRaisesRegex(HandoffError,'CREDENTIALS_MISMATCH'):
@@ -45,7 +48,7 @@ class CredentialedTests(unittest.TestCase):
             read_verified_reply(self.a,expected_worker_uid=os.getuid()+1,request_id=self.request_id)
     def test_disabled_passcred_denied(self):
         self.b.setsockopt(socket.SOL_SOCKET,socket.SO_PASSCRED,0)
-        with self.assertRaisesRegex(HandoffError,'PASSCRED_REQUIRED'):
+        with refused(self,HandoffError,'PASSCRED_REQUIRED'):
             _receive(self.b,MAX_WIRE,expected_uid=os.getuid(),expect_fd=True)
     def test_extra_fd_denied(self):
         fd=os.open(self.path,os.O_RDONLY)

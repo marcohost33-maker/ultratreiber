@@ -1,9 +1,27 @@
 """W8 tests: private fd transfer, error handling and real child execution."""
 import array, hashlib, json, os, pathlib, socket, subprocess, sys, tempfile, unittest, uuid
 from udx_ref.sealed_snapshot import sealing_available
+from tests._outcome import outcome, refused
 from udx_ref.fd_handoff import (HandoffError, private_pair, send_approved_fd,
-                                handle_once, recv_status, _recv_fd, supported, MAX_WIRE)
+                                handle_once, recv_status, _canonical_uuid, _decode, _recv_fd,
+                                supported, MAX_WIRE)
 from udx_ref.fd_reader import ReadGuardError
+
+class WireDecoder(unittest.TestCase):
+    """The pure decoding refusals; no socket, so they run on every platform."""
+    ID='520732c6-ad07-42b4-a269-f5ca6559b5f3'
+    def test_wire_decoding_is_typed(self):
+        self.assertEqual(outcome(_decode,b'{"id":"x"}'),{'id':'x'})                     # positive control
+        for name,raw,code in [('truncated',b'{','MALFORMED_WIRE'),('not utf-8',b'\xff','MALFORMED_WIRE'),
+                              ('duplicate',b'{"id":"x","id":"x"}','MALFORMED_WIRE')]:
+            with self.subTest(case=name):
+                with refused(self,HandoffError,f'^{code}$') as ctx:_decode(raw)
+                if name=='duplicate':         # HandoffError is a ValueError: _decode converts it as well
+                    self.assertEqual(str(ctx.exception.__cause__),'DUPLICATE_FIELD')
+    def test_canonical_uuid_answers_false_and_never_raises(self):
+        self.assertIs(outcome(_canonical_uuid,self.ID),True)
+        for bad in (None,5,'nope','g'+self.ID[1:],self.ID.upper(),self.ID.replace('-','')):
+            with self.subTest(bad=bad):self.assertIs(outcome(_canonical_uuid,bad),False)
 
 @unittest.skipUnless(supported(), 'Linux SCM_RIGHTS / seqpacket required')
 class W8FdTests(unittest.TestCase):
@@ -71,13 +89,19 @@ class W8FdTests(unittest.TestCase):
         finally:os.close(fd)
         with self.assertRaisesRegex(HandoffError,'TRUNCATED_PACKET'):_recv_fd(self.b,os.getuid())
     def test_malformed_and_duplicate_json(self):
-        for raw in [b'{',b'{"v":"udx/fd/0.1","v":"udx/fd/0.1","op":"inspect.readonly","id":"'+self.id.encode()+b'"}',
-                    b'{"path":"/etc/passwd"}', b'[]']:
-            with self.subTest(raw=raw):
+        # The subtest name must not carry self.id: a random id names another subtest in
+        # every run, so the sweep never finds the green twin of a failure (UNVERIFIED).
+        for name,raw,code in [
+                ('truncated',b'{','MALFORMED_WIRE'),
+                ('duplicate',b'{"v":"udx/fd/0.1","v":"udx/fd/0.1","op":"inspect.readonly","id":"'
+                 +self.id.encode()+b'"}','MALFORMED_WIRE'),
+                ('foreign field',b'{"path":"/etc/passwd"}','INVALID_ENVELOPE'),
+                ('not an object',b'[]','INVALID_ENVELOPE')]:
+            with self.subTest(case=name):
                 fd=os.open(self.p,os.O_RDONLY)
                 try:self.send_raw(raw,fd)
                 finally:os.close(fd)
-                with self.assertRaises(HandoffError):_recv_fd(self.b,os.getuid())
+                with refused(self,HandoffError,f'^{code}$'):_recv_fd(self.b,os.getuid())
     @unittest.skipUnless(sealing_available(), 'W28: the server side needs a sealed snapshot (fcntl seal constants)')
     def test_exact_request_id(self):
         fd=os.open(self.p,os.O_RDONLY)

@@ -11,14 +11,18 @@ import subprocess
 import tempfile
 import unittest
 
+from tests._outcome import outcome
 from udx_ref.core import decode_request, Refusal
 BASE = Path(__file__).resolve().parents[1]
 
 
-def code(raw):
+def _code(raw):
     try: decode_request(raw)
     except Refusal as exc: return exc.code
     return 'OK'
+
+def code(raw):
+    return outcome(_code,raw)          # an untyped exception is compared as well
 
 
 class NodeInterop(unittest.TestCase):

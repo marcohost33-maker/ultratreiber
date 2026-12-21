@@ -42,6 +42,7 @@ import json
 from udx_ref.core import VERSION, Refusal, decode_response
 from udx_ref.portal_boundary import PortalRejected, validate_chooser_result
 from udx_ref.preview_gate import GateError, PreviewGate, PreviewProposal
+from tests._outcome import refused
 
 LINUX = sys.platform.startswith('linux')
 
@@ -120,7 +121,7 @@ class TypedHandlerConversions(unittest.TestCase):
         self.dir.cleanup()
 
     def test_reader_on_a_closed_descriptor_is_invalid_fd_with_the_os_error_as_cause(self):
-        with self.assertRaisesRegex(fd_reader.ReadGuardError, '^INVALID_FD$') as ctx:
+        with refused(self, fd_reader.ReadGuardError, '^INVALID_FD$') as ctx:
             fd_reader.ApprovedFdReader(_closed_fd())
         self.assertIsInstance(ctx.exception.__cause__, OSError)
         fd = os.open(self.path, os.O_RDONLY)
@@ -134,7 +135,7 @@ class TypedHandlerConversions(unittest.TestCase):
         from udx_ref.durable_grants import DurableGrantStore, GrantDenied
         store = DurableGrantStore(str(pathlib.Path(self.dir.name) / 'grants.db'))
         try:
-            with self.assertRaisesRegex(GrantDenied, '^INVALID_SOURCE_HANDLE$'):
+            with refused(self, GrantDenied, '^INVALID_SOURCE_HANDLE$'):
                 store.issue(_closed_fd(), issuer_uid=os.getuid(), recipient_uid=os.getuid() + 1)
             fd = os.open(self.path, os.O_RDONLY)
             try:
@@ -150,7 +151,7 @@ class TypedHandlerConversions(unittest.TestCase):
         b.close()
         self.assertGreater(fd_handoff._peer_uid(a), -1)                 # positive control: live peer
         a.close()                                                       # getsockopt -> EBADF
-        with self.assertRaisesRegex(fd_handoff.HandoffError, '^NO_OS_PEER$') as ctx:
+        with refused(self, fd_handoff.HandoffError, '^NO_OS_PEER$') as ctx:
             fd_handoff._peer_uid(a)
         self.assertIsInstance(ctx.exception.__cause__, OSError)
 
@@ -162,7 +163,7 @@ class TypedHandlerConversions(unittest.TestCase):
         finally:
             b.close()
             a.close()
-        with self.assertRaisesRegex(Refusal, 'UNAUTHENTICATED_PEER') as ctx:
+        with refused(self, Refusal, 'UNAUTHENTICATED_PEER') as ctx:
             linux_ipc.peer_identity(a)
         self.assertIsInstance(ctx.exception.__cause__, OSError)
 
@@ -176,7 +177,7 @@ class ResponseDecoderTypedConversion(unittest.TestCase):
                           separators=(',', ':')).encode()
         self.assertEqual(decode_response(good)['code'], 'OK')                 # positive control
         for bad in (b'\xff\xfe', b'{', b'{"version": }', good[:-1], b'{"a":1,}'):
-            with self.subTest(bad=bad[:12]), self.assertRaisesRegex(Refusal, '^INVALID_RESPONSE$'):
+            with self.subTest(bad=bad[:12]), refused(self, Refusal, '^INVALID_RESPONSE$'):
                 decode_response(bad)
 
 
@@ -197,7 +198,7 @@ class PortalUriParseFailure(unittest.TestCase):
         ok = validate_chooser_result(0, {'uris': ['file:///home/u/doc.txt']})
         self.assertEqual(ok, 'file:///home/u/doc.txt')                  # positive control
         for bad in ('file://[::1/doc.txt', 'file://[zz]/doc.txt'):
-            with self.subTest(bad=bad), self.assertRaisesRegex(PortalRejected, '^INVALID_URI$'):
+            with self.subTest(bad=bad), refused(self, PortalRejected, '^INVALID_URI$'):
                 validate_chooser_result(0, {'uris': [bad]})
 
 

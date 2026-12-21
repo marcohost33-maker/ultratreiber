@@ -18,6 +18,7 @@ import types
 import unittest
 from unittest import mock
 
+from tests._outcome import refused
 from udx_ref import fd_reader, sealed_snapshot
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -90,7 +91,7 @@ class SnapshotRefusal(unittest.TestCase):
                 before = self._open_fds()
                 with mock.patch.object(sealed_snapshot, 'fcntl', stub(without=(name,))), \
                         mock.patch.object(sealed_snapshot, 'ApprovedFdReader', MustNotRead):
-                    with self.assertRaisesRegex(fd_reader.ReadGuardError, 'SEALING_UNAVAILABLE'):
+                    with refused(self, fd_reader.ReadGuardError, 'SEALING_UNAVAILABLE'):
                         sealed_snapshot.SealedSnapshot(self.fd, expected_uid=os.geteuid())
                 self.assertEqual(self._open_fds(), before)
 
@@ -114,7 +115,7 @@ class SnapshotRefusal(unittest.TestCase):
 
         before = self._open_fds()
         with mock.patch.object(sealed_snapshot, 'fcntl', SealingFails()):
-            with self.assertRaisesRegex(fd_reader.ReadGuardError, 'SNAPSHOT_UNSEALED') as ctx:
+            with refused(self, fd_reader.ReadGuardError, 'SNAPSHOT_UNSEALED') as ctx:
                 sealed_snapshot.SealedSnapshot(self.fd, expected_uid=os.geteuid())
         self.assertIsInstance(ctx.exception.__cause__, OSError)
         self.assertEqual(self._open_fds(), before)

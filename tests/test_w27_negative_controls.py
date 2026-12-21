@@ -27,6 +27,7 @@ import unittest
 import uuid
 from unittest import mock
 
+from tests._outcome import accepted, outcome, refused
 from udx_ref import fd_reader, linux_ipc, sealed_snapshot
 from udx_ref.core import (MAX_MESSAGE_BYTES, VERSION, PeerIdentity, Refusal, decode_request,
                           decode_response)
@@ -35,6 +36,7 @@ from udx_ref.fd_handoff import supported as handoff_supported
 LINUX = handoff_supported()
 SEALING = LINUX and sealed_snapshot.sealing_available()
 RID = '00000000-0000-4000-8000-000000000001'
+RID_HEX = '62687e3f-1d14-4dfe-a79e-e959ef62c9e6'         # fixed, with letters: upper() must differ
 
 
 def response(**overrides):
@@ -46,7 +48,7 @@ def response(**overrides):
 
 class Core(unittest.TestCase):
     def code(self, fn, *args, **kwargs):
-        with self.assertRaises(Refusal) as caught:
+        with refused(self, Refusal, depth=1) as caught:
             fn(*args, **kwargs)
         return caught.exception.code
 
@@ -64,6 +66,22 @@ class Core(unittest.TestCase):
         padded = response() + b' ' * (MAX_MESSAGE_BYTES + 1 - len(response()))
         self.assertEqual(decode_response(padded[:MAX_MESSAGE_BYTES])['code'], 'OK')
         self.assertEqual(self.code(decode_response, padded), 'FRAME_TOO_LARGE')
+
+    def test_request_id_must_be_a_string(self):
+        def wire(rid):
+            return json.dumps({'version': VERSION, 'request_id': rid, 'capability': 'device.capabilities.list',
+                               'params': {}}).encode()
+        self.assertEqual(outcome(lambda: decode_request(wire(RID))['request_id']), RID)      # positive control
+        for bad in (5, None, True, [RID]):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.code(decode_request, wire(bad)), 'INVALID_REQUEST_ID')
+
+    def test_expected_response_passes_every_check(self):
+        # Positive control of the response decoder with all three expectations set.
+        code = outcome(lambda: decode_response(response(), expected_request_id=RID,
+                                               expected_capability='object.metadata.read',
+                                               expected_params={'object_id': 'sample-1'})['code'])
+        self.assertEqual(code, 'OK')
 
     def test_response_request_id_must_be_a_string(self):
         self.assertEqual(self.code(decode_response, response(request_id=5)), 'INVALID_RESPONSE')
@@ -87,7 +105,11 @@ class Core(unittest.TestCase):
 
     def test_capability_list_response_shape(self):
         expect = dict(expected_request_id=RID, expected_capability='device.capabilities.list')
-        self.assertEqual(decode_response(response(data={'capabilities': []}), **expect)['code'], 'OK')
+        item = {'name': 'object.metadata.read', 'effect': 'read', 'supported_by_reference': True}
+        for items in ([], [item]):                                       # positive controls
+            with self.subTest(items=len(items)):
+                reply = response(data={'capabilities': items})
+                self.assertEqual(outcome(lambda: decode_response(reply, **expect)['code']), 'OK')
         self.assertEqual(self.code(decode_response, response(data={'capabilities': [], 'more': 1}), **expect),
                          'INVALID_RESPONSE_DATA')
         self.assertEqual(self.code(decode_response, response(data={'capabilities': {}}), **expect),
@@ -140,7 +162,7 @@ class FdHandoff(unittest.TestCase):
         left, right = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             left.settimeout(0.3); right.settimeout(0.3)
-            with self.assertRaisesRegex(self.h.HandoffError, 'BAD_TRANSPORT'):
+            with refused(self, self.h.HandoffError, 'BAD_TRANSPORT'):
                 self.h._recv_fd(right, self.uid)
         finally:
             left.close(); right.close()
@@ -167,7 +189,7 @@ class FdHandoff(unittest.TestCase):
                        dict(owner_uid=self.uid, limit=self.h.MAX_READ + 1)):
             with self.subTest(kwargs=kwargs):
                 self.send()
-                with self.assertRaisesRegex(self.h.HandoffError, 'INVALID_HOST_POLICY'):
+                with refused(self, self.h.HandoffError, 'INVALID_HOST_POLICY'):
                     self.h.handle_once(self.b, expected_uid=self.uid, **kwargs)
                 self.h._recv_fd(self.b, self.uid)                # nothing was consumed by the refusal
 
@@ -179,8 +201,8 @@ class FdHandoff(unittest.TestCase):
     def test_send_requires_a_canonical_request_id(self):
         fd = os.open(self.path, os.O_RDONLY)
         try:
-            for bad in ('nope', self.id.upper(), self.id.replace('-', '')):
-                with self.subTest(bad=bad), self.assertRaisesRegex(self.h.HandoffError, 'BAD_ARGUMENT'):
+            for form, bad in (('nope', 'nope'), ('upper', RID_HEX.upper()), ('plain', RID_HEX.replace('-', ''))):
+                with self.subTest(form=form), refused(self, self.h.HandoffError, 'BAD_ARGUMENT'):
                     self.h.send_approved_fd(self.a, fd, bad)
         finally:
             os.close(fd)
@@ -268,7 +290,7 @@ class CredentialedHandoff(unittest.TestCase):
                        dict(source_owner_uid=self.uid, limit=0)):
             with self.subTest(kwargs=kwargs):
                 self.transfer()
-                with self.assertRaisesRegex(self.c.HandoffError, 'INVALID_HOST_POLICY'):
+                with refused(self, self.c.HandoffError, 'INVALID_HOST_POLICY'):
                     self.c.process_one(self.b, expected_sender_uid=self.uid, **kwargs)
                 self.c._receive(self.b, self.c.MAX_WIRE, expected_uid=self.uid, expect_fd=True)
 
@@ -342,16 +364,16 @@ class DurableGrants(unittest.TestCase):
                 self.claim(bad)
 
     def test_unknown_grant_cannot_be_claimed_or_revoked(self):
-        with self.assertRaisesRegex(self.d.GrantDenied, 'UNKNOWN_GRANT'):
+        with refused(self, self.d.GrantDenied, 'UNKNOWN_GRANT'):
             self.claim('0' * 40)
-        with self.assertRaisesRegex(self.d.GrantDenied, 'UNKNOWN_GRANT'):
+        with refused(self, self.d.GrantDenied, 'UNKNOWN_GRANT'):
             self.store.revoke('0' * 40)
 
     def test_claim_request_id_must_be_canonical(self):
         grant = self.store.issue(self.fd, issuer_uid=self.uid, recipient_uid=self.uid + 1)
-        canonical = str(uuid.uuid4())
+        canonical = RID_HEX                                      # not uuid4: the subtest names must be stable
         for bad in (canonical.upper(), canonical.replace('-', ''), '{' + canonical + '}'):
-            with self.subTest(bad=bad), self.assertRaisesRegex(self.d.GrantDenied, 'BAD_REQUEST_ID'):
+            with self.subTest(bad=bad), refused(self, self.d.GrantDenied, 'BAD_REQUEST_ID'):
                 self.claim(grant, request_id=bad)
         self.assertEqual(self.store.state(grant), 'ISSUED')
         self.claim(grant, request_id=canonical)
@@ -437,7 +459,7 @@ class FdReaderAndSnapshot(unittest.TestCase):
 
     def test_platform_without_fcntl_is_refused(self):
         with mock.patch.object(fd_reader, 'fcntl', None):
-            with self.assertRaisesRegex(fd_reader.ReadGuardError, 'UNSUPPORTED_PLATFORM'):
+            with refused(self, fd_reader.ReadGuardError, 'UNSUPPORTED_PLATFORM'):
                 fd_reader.ApprovedFdReader(self.fd)
 
     def test_change_during_the_read_is_detected_even_at_constant_size(self):
@@ -565,7 +587,10 @@ class LinuxIpc(unittest.TestCase):
             except OSError:
                 return
             with conn:
-                conn.settimeout(0.5)
+                # Longer than every client timeout (0.5 s): a client that is not refused
+                # always ends in its own timeout. With equal timeouts either side could
+                # end first, and the failure did not reproduce.
+                conn.settimeout(5)
                 if reply:
                     conn.sendall(reply)
                 data = b''
@@ -608,9 +633,10 @@ class LinuxIpc(unittest.TestCase):
         left, right = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             left.sendall(b'\x00\x00\x00\x01')
-            with self.assertRaisesRegex(TimeoutError, 'full-request deadline exceeded'):
+            with refused(self, TimeoutError, 'full-request deadline exceeded'):
                 linux_ipc.recv_exact(right, 4, deadline=time.monotonic() - 1)
-            self.assertEqual(linux_ipc.recv_exact(right, 4, deadline=time.monotonic() + 5), b'\x00\x00\x00\x01')
+            self.assertEqual(outcome(linux_ipc.recv_exact, right, 4, deadline=time.monotonic() + 5),
+                             b'\x00\x00\x00\x01')
         finally:
             left.close(); right.close()
 
@@ -627,26 +653,26 @@ class LinuxIpc(unittest.TestCase):
         path, got, thread = self.listener()
         other = PeerIdentity(subject=f'uid:{os.geteuid() + 1}', authenticated=True)
         with mock.patch.object(linux_ipc, 'peer_identity', return_value=other):
-            with self.assertRaisesRegex(PermissionError, 'not the expected local UID'):
+            with refused(self, PermissionError, 'not the expected local UID'):
                 linux_ipc.request_on_socket(path, b'{}', timeout=0.5)
         thread.join(5)
         self.assertEqual(got['bytes'], b'')
 
     def test_client_refuses_an_oversized_response_header(self):
         path, _, thread = self.listener(reply=linux_ipc.HEADER.pack(linux_ipc.MAX_RESPONSE_BYTES + 1))
-        with self.assertRaisesRegex(ValueError, 'oversized response'):
+        with refused(self, ValueError, 'oversized response'):
             linux_ipc.request_on_socket(path, b'{}', timeout=0.5)
         thread.join(5)
 
     def test_client_request_type_and_size(self):
         for bad in ('{}', bytearray(b'{}'), b'x' * (MAX_MESSAGE_BYTES + 1)):
             with self.subTest(kind=type(bad).__name__, size=len(bad)):
-                with self.assertRaisesRegex(ValueError, 'request too large or wrong type'):
+                with refused(self, ValueError, 'request too large or wrong type'):
                     linux_ipc.request_on_socket(self.base / 'absent', bad, timeout=0.2)
 
     def test_server_refuses_to_run_as_root(self):
         with mock.patch.object(os, 'geteuid', return_value=0):
-            with self.assertRaisesRegex(RuntimeError, 'unprivileged execution required'):
+            with refused(self, RuntimeError, 'unprivileged execution required'):
                 linux_ipc.serve_forever(self.base, max_connections=1)
         self.assertEqual(os.listdir(self.base), [])
 
