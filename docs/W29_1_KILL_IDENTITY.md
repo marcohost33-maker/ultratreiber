@@ -67,6 +67,32 @@ timing assertion that failed under load and did not reproduce (correctly not a
 kill), and is ERROR_IN_TEST when re-measured. That v2 case also showed that a
 pin named a mutant, not a verdict; `pin_class_mismatches` now blocks it.
 
+## W29.2 - the worker must survive the test it records
+
+The ubuntu sweep of run 50289200046 reported 513 of 515 mutants `BASELINE_RED`:
+12 of 13 module baselines were `INCOMPLETE`, exit code 1, no record. Exactly
+those selections contain `tests/test_w27_negative_controls.py` and
+`tests/test_w8_fd_handoff.py`, whose `setUp` stores a request id in `self.id` and
+thereby shadows `unittest.TestCase.id`. The worker called `test.id()` after the
+test and died with `TypeError: 'str' object is not callable`. `python -m unittest`
+does not call `id()`, so the plain suite stayed green, and both files are skipped
+on Windows, so the Windows sweep did not see it. The guards and the pins are not
+involved; the pins are unchanged.
+
+* The worker reads the id in `startTest`, before `setUp`.
+* **Every collected test is executed exactly once or stopped by a reported
+  fixture of its own class or module** (`_accounted`); anything else is no
+  evidence. Before, an empty event list with a positive count was `PASS`.
+* A baseline in which every test was skipped is `NO_TESTS`.
+* A mutant run that collected another selection than the baseline is
+  `INCOMPLETE`.
+* `baseline_diagnostics` names why a baseline has no record (`MISSING`,
+  `INVALID_JSON`, ... and the exception class from a closed list, `OTHER`
+  otherwise). It never influences a verdict.
+
+Discriminated by `evidence/w29_2_dk_spec.json`. Verified on Windows only; the
+Linux sweep is evidenced by CI, not here.
+
 ## Known limits
 
 * Reason normalization runs the long-hex rule before the decimal rule, so a

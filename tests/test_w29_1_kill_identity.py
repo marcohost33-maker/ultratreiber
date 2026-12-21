@@ -50,7 +50,7 @@ def ev(key, outcome='PASS', fp=F1, origin='test', exc='builtins.AssertionError',
 def rec(*events, collected=None, completed=True, **extra):
     r = {'schema': runner.SCHEMA, 'completed': completed, 'events': list(events),
          'collected': collected if collected is not None else sorted({e['test_id'] for e in events}),
-         'tests_run': len(events), 'python': ENV['python'], 'platform': ENV['platform'],
+         'tests_run': len({e['test_id'] for e in events}), 'python': ENV['python'], 'platform': ENV['platform'],
          'modules_loaded': {'udx_ref.m': True}}
     r.update(extra)
     return r
@@ -531,12 +531,12 @@ class ReviewCounterexamplesEndToEnd(unittest.TestCase):
     def _hang_sweep(self, hang_from):
         real_run = gs._run
 
-        def run(work, tests, timeout_s, out, expect=()):
+        def run(work, tests, timeout_s, out, expect=(), diagnostics=None):
             # A real worker and a real subprocess timeout; only the re-run's limit is
             # short, so that the test does not wait a minute for the hang. A slow
             # machine can only time out earlier, which is the same outcome.
             short = hang_from == 2 and out.name.startswith('r') and tests == [T + 'test_positive']
-            return real_run(work, tests, 4.0 if short else timeout_s, out, expect)
+            return real_run(work, tests, 4.0 if short else timeout_s, out, expect, diagnostics)
 
         with tempfile.TemporaryDirectory(prefix='udx_gs10_') as tmp:
             text = HANG_TESTS.replace('COUNTER_PATH', repr(str(pathlib.Path(tmp) / 'runs.txt')))
@@ -640,6 +640,231 @@ class Wiring(unittest.TestCase):
         for name in ('classify', 'attributed', 'failing_tests', '_FAILED_RE', '_HEADER_RE'):
             with self.subTest(name):
                 self.assertFalse(hasattr(gs, name))
+
+
+class StableWorkerIdentity(unittest.TestCase):
+    def test_id_captured_before_setup_for_parent_and_subtests(self):
+        class Example(unittest.TestCase):
+            def setUp(self):
+                self.id = "request-id"
+            def test_probe(self):
+                with self.subTest(case=1):
+                    self.assertTrue(True)
+
+        case = Example("test_probe")
+        name = case.id()
+        result = runner.EventResult(str(ROOT))
+        case.run(result)
+        self.assertEqual([ev['test_id'] for ev in result.events], [name, name])
+        self.assertEqual([ev['outcome'] for ev in result.events], ['PASS', 'PASS'])
+        self.assertEqual(result._active_ids, {})
+
+    def test_malformed_count_is_not_evidence(self):
+        for count in [True, -1, '1', 1.0, None]:
+            self.assertIsNone(gs.index_run(rec(tests_run=count)))
+
+
+# W29.2: the shape of tests/test_w8_fd_handoff.py and test_w27_negative_controls.py.
+# setUp shadows TestCase.id by a request id; the worker died on it after the test,
+# left no record, and 12 of 13 module baselines were INCOMPLETE on ubuntu-latest.
+SHADOW_TESTS = """import unittest
+from udx_ref.m import check, E
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        self.id = 'request-id'
+
+    def test_negative(self):
+        with self.assertRaises(E):
+            check(-1)
+
+    def test_positive(self):
+        with self.subTest(v=1):
+            self.assertEqual(check(1), 1)
+
+    @unittest.skip('not here')
+    def test_skipped(self):
+        pass
+"""
+# A setUpClass skip next to one green class.
+PARTIAL_TESTS = """import unittest
+from udx_ref.m import check, E
+
+
+class S(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        raise unittest.SkipTest('not here')
+
+    def test_never_run(self):
+        self.fail('not reached')
+
+
+class T(unittest.TestCase):
+    def test_negative(self):
+        with self.assertRaises(E):
+            check(-1)
+"""
+SELECTION_TESTS = """import unittest
+from udx_ref.m import check, E
+
+try:
+    check(-1)
+    REFUSED = False
+except E:
+    REFUSED = True
+
+
+class T(unittest.TestCase):
+    def test_positive(self):
+        self.assertEqual(check(1), 1)
+
+    if REFUSED:
+        def test_negative(self):
+            with self.assertRaises(E):
+                check(-1)
+"""
+
+
+class WorkerEndToEnd(unittest.TestCase):
+    def _tree(self, tests):
+        tmp = tempfile.TemporaryDirectory(prefix='udx_gs13_')
+        self.addCleanup(tmp.cleanup)
+        return _tree(tmp.name, FORGER_MOD, tests), pathlib.Path(tmp.name) / 'run.json'
+
+    def test_shadowed_id_leaves_a_complete_record_and_kills(self):
+        repo, out = self._tree(SHADOW_TESTS)
+        rc, record = gs._run(repo, ['tests.test_m'], 60.0, out, ['udx_ref.m'])
+        self.assertEqual(gs.baseline_state(rc, record, ['udx_ref.m']), 'PASS')
+        self.assertEqual({k: e['test_id'] for k, e in gs.index_run(record).items()},
+                         {T + 'test_negative': T + 'test_negative', T + 'test_positive': T + 'test_positive',
+                          T + 'test_positive (v=1)': T + 'test_positive', T + 'test_skipped': T + 'test_skipped'})
+        result = gs.sweep(['udx_ref/m.py'], 1, 60.0, repo=repo,
+                          copy_tree=lambda dest: shutil.copytree(repo, dest, dirs_exist_ok=True))
+        self.assertEqual({c['kind']: c['verdict'] for c in result['cases']},
+                         {'ADMIT': 'KILLED', 'REFUSE': 'ERROR_IN_TEST'})
+
+    def test_class_level_skip_is_accounted_for_but_covers_only_its_class(self):
+        repo, out = self._tree(PARTIAL_TESTS)
+        rc, record = gs._run(repo, ['tests.test_m'], 60.0, out, ['udx_ref.m'])
+        self.assertEqual((rc, record['tests_run'], len(record['collected'])), (0, 1, 2))
+        self.assertEqual(gs.baseline_state(rc, record, ['udx_ref.m']), 'PASS')
+        # The same record with one more collected test of the green class: it left no trace.
+        record['collected'].append(T + 'test_vanished')
+        self.assertEqual(gs.baseline_state(rc, record, ['udx_ref.m']), 'INCOMPLETE')
+
+
+    def test_mutant_that_changes_the_selection_is_structural(self):
+        # The guard decides at import time which tests exist: the ADMIT mutant loses one.
+        repo, _ = self._tree(SELECTION_TESTS)
+        result = gs.sweep(['udx_ref/m.py'], 1, 60.0, repo=repo,
+                          copy_tree=lambda dest: shutil.copytree(repo, dest, dirs_exist_ok=True))
+        case = {c['kind']: c for c in result['cases']}['ADMIT']
+        self.assertEqual((case['collected_equal'], case['mutant'], case['verdict']),
+                         (False, 'INCOMPLETE', 'STRUCTURAL'))
+
+
+class BaselineDiagnosticsTests(unittest.TestCase):
+    """``diagnostics`` names why a baseline has no record, from a closed vocabulary."""
+
+    def _run(self, body, timeout=60.0):
+        with tempfile.TemporaryDirectory(prefix='udx_gs14_') as tmp:
+            root = pathlib.Path(tmp)
+            worker = root / 'worker.py'
+            worker.write_text('import json, pathlib, sys, time\nout = pathlib.Path(sys.argv[2])\n' + body + '\n',
+                              encoding='utf-8')
+            diagnostics = {}
+            with mock.patch.object(gs, 'RUNNER', worker):
+                rc, record = gs._run(root, ['fixture'], timeout, root / 'record', diagnostics=diagnostics)
+        return rc, record, diagnostics
+
+    def test_status_and_class_of_a_run_without_a_record(self):
+        for body, rc, want in (
+                ("raise TypeError('private')", 1, {'record_status': 'MISSING', 'stderr_last_line_class': 'TypeError'}),
+                ("class Odd(Exception): pass\nraise Odd('private')", 1,
+                 {'record_status': 'MISSING', 'stderr_last_line_class': 'OTHER'}),
+                ('out.write_bytes(bytes([255]))', 0, {'record_status': 'INVALID_ENCODING'}),
+                ("out.write_text('[')", 0, {'record_status': 'INVALID_JSON'}),
+                ('out.mkdir()', 0, {'record_status': 'UNREADABLE'})):
+            with self.subTest(body):
+                self.assertEqual(self._run(body), (rc, None, want))
+
+    def test_foreign_record_and_timeout(self):
+        rc, record, diagnostics = self._run("out.write_text(json.dumps({'events': [1, 2]}))")
+        self.assertEqual((rc, diagnostics), (0, {'record_status': 'READ', 'raw_event_count': 2}))
+        self.assertIsNone(gs.index_run(record))
+        self.assertEqual(self._run('time.sleep(30)', 0.5), (None, None, {'record_status': 'TIMEOUT'}))
+
+
+class EvidenceCompletenessTests(unittest.TestCase):
+    def test_empty_or_malformed_record_cannot_pass(self):
+        for record in (rec(tests_run=1), rec(ev("a"), tests_run=0),
+                       rec(ev("a", outcome=[])), rec(ev("a"), collected=[{}]),
+                       rec(ev("a"), collected=["a", "a"]), rec(ev("a"), tests_run=2),
+                       rec(ev("a"), collected=["b"]), rec(ev("a", structural=1))):
+            with self.subTest(record=record):
+                self.assertEqual(gs.judge_mutant(BASE, 0, record, ENV)["mutant"], "INCOMPLETE")
+
+    def test_control_requires_one_execution_per_selected_test(self):
+        witness = ev("a", "FAIL")
+        for record in (rec(ev("a"), collected=["a", "a"]), rec(ev("a"), tests_run=2)):
+            self.assertEqual(gs.judge_control([witness], 0, record, ENV), ("DIRTY", []))
+        self.assertEqual(gs.judge_control([witness], 0, rec(ev("a")), ENV)[0], "CLEAN")
+
+    def test_fixture_event_accounts_only_for_its_own_class_or_module(self):
+        def fixture(name, outcome='SKIP'):
+            return ev(name, outcome, structural=True, test_id=name)
+
+        a, b = 'tests.m.A.test_1', 'tests.m.B.test_1'
+        for name, collected, count, ok in (
+                ('setUpClass (tests.m.B)', [a, b], 1, True),
+                ('setUpModule (tests.m)', [a, 'tests.m.B.test_2'], 1, True),
+                ('setUpClass (tests.m.C)', [a, b], 1, False),               # another class
+                ('setUpClass (tests.m.B)', [a, b, 'tests.m.B2.test_1'], 1, False),   # prefix is no class
+                ('tearDownClass (tests.m.B)', [a, b], 1, False),            # teardown stops nothing
+                ('setUpClass (tests.m.B)', [a, b], 2, False),               # count contradicts
+                ('unknown (tests.m.B)', [a, b], 1, False)):
+            with self.subTest(name=name, collected=collected, count=count):
+                got = gs.index_run(rec(ev(a), fixture(name), collected=collected, tests_run=count))
+                self.assertEqual(got is not None, ok)
+        # the holder must be structural: a plain event of an uncollected test is foreign
+        self.assertIsNone(gs.index_run(rec(ev(a), ev('setUpClass (tests.m.B)', 'SKIP', test_id='setUpClass (tests.m.B)'),
+                                           collected=[a, b], tests_run=1)))
+
+    def test_missing_collection_or_contradicting_success_is_no_evidence(self):
+        good = rec(ev('a'), was_successful=True)
+        self.assertIsNotNone(gs.index_run(good))
+        self.assertIsNone(gs.index_run(good | {'was_successful': False}))
+        self.assertIsNone(gs.index_run({k: v for k, v in good.items() if k != 'collected'}))
+        self.assertIsNone(gs.index_run(good | {'modules_loaded': ['udx_ref.m']}))
+
+    def test_baseline_of_skips_only_is_no_result(self):
+        self.assertEqual(gs.baseline_state(0, rec(ev('a', 'SKIP'), ev('b', 'SKIP')), ['udx_ref.m']), 'NO_TESTS')
+        self.assertEqual(gs.baseline_state(0, rec(ev('a', 'SKIP'), ev('b')), ['udx_ref.m']), 'PASS')
+        self.assertEqual(gs.baseline_state(0, rec(), ['udx_ref.m']), 'NO_TESTS')
+
+    def test_baseline_witness_cannot_change_parent(self):
+        swapped = ev(T + "test_a", "FAIL", test_id=T + "test_b")
+        self.assertEqual(gs.judge_mutant(BASE, 1, rec(swapped), ENV)["mutant"], "UNVERIFIED")
+
+
+class ChildCleanupTests(unittest.TestCase):
+    def test_reap_after_exit_and_timeout(self):
+        import subprocess
+        from tests.test_linux_ipc import _reap_child
+        proc = mock.Mock()
+        proc.poll.return_value = 1
+        _reap_child(proc)
+        proc.terminate.assert_not_called()
+        proc.communicate.assert_called_once_with(timeout=3)
+        proc = mock.Mock()
+        proc.poll.return_value = None
+        proc.communicate.side_effect = [subprocess.TimeoutExpired("worker", 3), (b"", b"")]
+        _reap_child(proc)
+        proc.terminate.assert_called_once_with()
+        proc.kill.assert_called_once_with()
+        self.assertEqual(proc.communicate.call_count, 2)
 
 
 if __name__ == '__main__':

@@ -114,7 +114,12 @@ class LeaseTests(unittest.TestCase):
         counts={'acquire':0,'release':0}
         def acquire():counts['acquire']+=1;return 'dummy-frame'
         def release():counts['release']+=1
-        with frame_lease(acquire,release) as lease:self.assertEqual(lease.handle,'dummy-frame')
+        with frame_lease(acquire,release) as lease:
+            try:
+                observed = lease.handle
+            except ReleasedFrame:
+                self.fail("live frame incorrectly refused before release")
+            self.assertEqual(observed, 'dummy-frame')
         self.assertEqual(counts,{'acquire':1,'release':1})
         with self.assertRaises(ReleasedFrame):_=lease.handle
     def test_release_on_exception(self):

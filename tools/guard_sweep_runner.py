@@ -124,16 +124,31 @@ class EventResult(unittest.TestResult):
         self.events = []
         self._seen = {}
         self._started = {}
+        self._active_ids = {}
 
     def startTest(self, test):
         super().startTest(test)
-        self._started[test.id()] = time.perf_counter()
+        # W29.2: read the id before setUp runs. A test may shadow TestCase.id by an
+        # attribute (tests/test_w8_fd_handoff.py: self.id = str(uuid4())); calling it
+        # afterwards raised TypeError and the worker died without a record.
+        parent = test.id()
+        self._active_ids[id(test)] = parent
+        self._started[parent] = time.perf_counter()
+
+    def stopTest(self, test):
+        self._active_ids.pop(id(test), None)
+        super().stopTest(test)
+
+    def _parent_id(self, test):
+        """The id at startTest; an _ErrorHolder (setUpClass ...) is reported without one."""
+        active = self._active_ids.get(id(test))
+        return test.id() if active is None else active
 
     def _ident(self, test) -> tuple:
         if isinstance(test, unittest.case._SubTest):
-            parent, sub = test.test_case.id(), test._subDescription()
+            parent, sub = self._parent_id(test.test_case), test._subDescription()
         else:
-            parent, sub = test.id(), None
+            parent, sub = self._parent_id(test), None
         base = parent if sub is None else f'{parent} {sub}'
         n = self._seen[base] = self._seen.get(base, 0) + 1
         return parent, sub, (base if n == 1 else f'{base}#{n}')

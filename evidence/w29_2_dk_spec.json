@@ -1,0 +1,117 @@
+{
+ "repo": ".",
+ "test_befehl": [
+  "python",
+  "-m",
+  "pytest"
+ ],
+ "timeout_s": 300,
+ "hinweis": "W29.2: Testkennung vor setUp, Vollzaehligkeit des Records, Diagnose einer Grundlinie ohne Record. Lauf mit tools/dk_runner.py; alle Faelle laufen auf jeder Plattform.",
+ "faelle": [
+  {
+   "name": "W29.2-DK1 Runner liest die Testkennung erst nach setUp (Ursache des roten Linux-Sweeps)",
+   "datei": "tools/guard_sweep_runner.py",
+   "alt": "        return test.id() if active is None else active\n",
+   "neu": "        return test.id()\n",
+   "test": "tests/test_w29_1_kill_identity.py::WorkerEndToEnd::test_shadowed_id_leaves_a_complete_record_and_kills"
+  },
+  {
+   "name": "W29.2-DK2 gesammelter, nie gelaufener Test faellt nicht auf",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    return count == len(executed) and all(t.startswith(tuple(stopped)) for t in ids - executed)\n",
+   "neu": "    return count == len(executed)\n",
+   "test": "tests/test_w29_1_kill_identity.py::WorkerEndToEnd::test_class_level_skip_is_accounted_for_but_covers_only_its_class"
+  },
+  {
+   "name": "W29.2-DK3 Anzahl der Laeufe ungeprueft",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    return count == len(executed) and all(t.startswith(tuple(stopped)) for t in ids - executed)\n",
+   "neu": "    return all(t.startswith(tuple(stopped)) for t in ids - executed)\n",
+   "test": "tests/test_w29_1_kill_identity.py::EvidenceCompletenessTests::test_fixture_event_accounts_only_for_its_own_class_or_module"
+  },
+  {
+   "name": "W29.2-DK4 Anzahl der Laeufe >= statt == (doppelter Lauf)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    return count == len(executed) and all(t.startswith(tuple(stopped)) for t in ids - executed)\n",
+   "neu": "    return count >= len(executed) and all(t.startswith(tuple(stopped)) for t in ids - executed)\n",
+   "test": "tests/test_w29_1_kill_identity.py::EvidenceCompletenessTests::test_fixture_event_accounts_only_for_its_own_class_or_module"
+  },
+  {
+   "name": "W29.2-DK5 zu streng: Fixture-Ereignis deckt nichts (Positivkontrolle)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    return count == len(executed) and all(t.startswith(tuple(stopped)) for t in ids - executed)\n",
+   "neu": "    return count == len(executed) == len(ids)\n",
+   "test": "tests/test_w29_1_kill_identity.py::WorkerEndToEnd::test_class_level_skip_is_accounted_for_but_covers_only_its_class"
+  },
+  {
+   "name": "W29.2-DK6 Klassenpraefix ohne Punkt deckt fremde Klasse",
+   "datei": "tools/guard_sweep.py",
+   "alt": "            stopped.append(fixture.group(2) + '.')\n",
+   "neu": "            stopped.append(fixture.group(2))\n",
+   "test": "tests/test_w29_1_kill_identity.py::EvidenceCompletenessTests::test_fixture_event_accounts_only_for_its_own_class_or_module"
+  },
+  {
+   "name": "W29.2-DK7 tearDown gilt als Stopp",
+   "datei": "tools/guard_sweep.py",
+   "alt": "        if fixture.group(1) == 'setUp':\n",
+   "neu": "        if True:\n",
+   "test": "tests/test_w29_1_kill_identity.py::EvidenceCompletenessTests::test_fixture_event_accounts_only_for_its_own_class_or_module"
+  },
+  {
+   "name": "W29.2-DK8 nichtstrukturelles Ereignis eines nicht gesammelten Tests akzeptiert",
+   "datei": "tools/guard_sweep.py",
+   "alt": "_FIXTURE.fullmatch(ev['test_id']) if ev['structural'] else None\n",
+   "neu": "_FIXTURE.fullmatch(ev['test_id'])\n",
+   "test": "tests/test_w29_1_kill_identity.py::EvidenceCompletenessTests::test_fixture_event_accounts_only_for_its_own_class_or_module"
+  },
+  {
+   "name": "W29.2-DK9 Grundlinie nur aus Skips gilt als PASS",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if not any(ev['outcome'] == 'PASS' for ev in idx.values()):\n",
+   "neu": "    if False:\n",
+   "test": "tests/test_w29_1_kill_identity.py::EvidenceCompletenessTests::test_baseline_of_skips_only_is_no_result"
+  },
+  {
+   "name": "W29.2-DK10 zu streng: ein Skip neben PASS verwirft die Grundlinie (Positivkontrolle)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if not any(ev['outcome'] == 'PASS' for ev in idx.values()):\n",
+   "neu": "    if not all(ev['outcome'] == 'PASS' for ev in idx.values()):\n",
+   "test": "tests/test_w29_1_kill_identity.py::EvidenceCompletenessTests::test_baseline_of_skips_only_is_no_result"
+  },
+  {
+   "name": "W29.2-DK11 widerspruechliches was_successful akzeptiert",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if 'was_successful' in record and",
+   "neu": "    if False and",
+   "test": "tests/test_w29_1_kill_identity.py::EvidenceCompletenessTests::test_missing_collection_or_contradicting_success_is_no_evidence"
+  },
+  {
+   "name": "W29.2-DK12 Zeuge mit fremder Elternkennung wird Kandidat",
+   "datei": "tools/guard_sweep.py",
+   "alt": "                  and (base_idx.get(ev['key']) or {}).get('test_id') == ev['test_id']\n",
+   "neu": "",
+   "test": "tests/test_w29_1_kill_identity.py::EvidenceCompletenessTests::test_baseline_witness_cannot_change_parent"
+  },
+  {
+   "name": "W29.2-DK13 unbekannte Fehlerklasse verschwindet aus der Diagnose",
+   "datei": "tools/guard_sweep.py",
+   "alt": "last if last in _WORKER_ERRORS else 'OTHER'\n",
+   "neu": "last\n",
+   "test": "tests/test_w29_1_kill_identity.py::BaselineDiagnosticsTests::test_status_and_class_of_a_run_without_a_record"
+  },
+  {
+   "name": "W29.2-DK14 TypeError fehlt in der Klassenliste (Vorlage der Pruefrunde)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "'SyntaxError', 'TypeError', 'ValueError')",
+   "neu": "'SyntaxError', 'ValueError')",
+   "test": "tests/test_w29_1_kill_identity.py::BaselineDiagnosticsTests::test_status_and_class_of_a_run_without_a_record"
+  },
+  {
+   "name": "W29.2-DK15 anders gesammelte Auswahl des Mutanten gilt",
+   "datei": "tools/guard_sweep.py",
+   "alt": "record['collected'] != base_collected[rel]:\n",
+   "neu": "False:\n",
+   "test": "tests/test_w29_1_kill_identity.py::WorkerEndToEnd::test_mutant_that_changes_the_selection_is_structural"
+  }
+ ]
+}

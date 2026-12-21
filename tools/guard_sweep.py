@@ -142,6 +142,13 @@ BLOCKING = ('TIMEOUT', 'BASELINE_RED')
 _FAILURES = ('FAIL', 'ERROR', 'XPASS')
 _SHA = re.compile(r'[0-9a-f]{64}\Z')
 _CODE_RE = re.compile(r'^[A-Z][A-Z0-9_]{2,}$')
+# id() of unittest's _ErrorHolder: 'setUpClass (tests.test_m.S)', 'tearDownModule (tests.test_m)'
+_FIXTURE = re.compile(r'(setUp|tearDown)(?:Class|Module) \((.+)\)')
+# W29.2: exception classes a baseline diagnosis may name; a closed list, so that no
+# message, path or test input leaves the worker's stderr.
+_WORKER_ERRORS = ('AssertionError', 'AttributeError', 'FileNotFoundError', 'ImportError', 'IndentationError',
+                  'KeyError', 'MemoryError', 'ModuleNotFoundError', 'NameError', 'OSError', 'PermissionError',
+                  'RecursionError', 'RuntimeError', 'SyntaxError', 'TypeError', 'ValueError')
 
 
 def _refusal_code(node: ast.Raise) -> str:
@@ -286,12 +293,36 @@ def _digest(obj) -> str:
     return _sha256(json.dumps(obj, sort_keys=True, separators=(',', ':')).encode('utf-8'))
 
 
+def _accounted(count: int, collected: list, events) -> bool:
+    """Is every collected test executed exactly once, or stopped by a reported fixture? Pure.
+
+    One test can emit many subtest events, so executions are counted, not events.
+    A test that did not run is only accounted for by a ``setUpClass`` /
+    ``setUpModule`` event of its own class or module (error or skip); a fixture
+    event says nothing about any other test.
+    """
+    ids = set(collected)
+    executed, stopped = set(), []
+    for ev in events:
+        if ev['test_id'] in ids:
+            executed.add(ev['test_id'])
+            continue
+        fixture = _FIXTURE.fullmatch(ev['test_id']) if ev['structural'] else None
+        if fixture is None:
+            return False
+        if fixture.group(1) == 'setUp':
+            stopped.append(fixture.group(2) + '.')
+    return count == len(executed) and all(t.startswith(tuple(stopped)) for t in ids - executed)
+
+
 def index_run(record, env: dict | None = None) -> dict | None:
     """key -> event of one complete, well-formed runner record; None for anything else.
 
     None means "no evidence": no record (crash), an incomplete or foreign record,
     a run on another platform or Python than ``env``, a duplicate or empty key,
-    an unknown outcome, or a FAIL/ERROR without a SHA-256 fingerprint.
+    an unknown outcome, a FAIL/ERROR without a SHA-256 fingerprint, a collected
+    test that left no trace (``_accounted``), or a ``was_successful`` that
+    contradicts the events.
     """
     if not isinstance(record, dict) or record.get('schema') != guard_sweep_runner.SCHEMA \
             or record.get('completed') is not True or not isinstance(record.get('events'), list):
@@ -299,16 +330,29 @@ def index_run(record, env: dict | None = None) -> dict | None:
     if env is not None and (record.get('python') != env.get('python')
                             or record.get('platform') != env.get('platform')):
         return None
+    count, collected = record.get('tests_run'), record.get('collected')
+    if type(count) is not int or type(collected) is not list \
+            or any(type(t) is not str or not t for t in collected) or len(collected) != len(set(collected)) \
+            or not isinstance(record.get('modules_loaded', {}), dict):
+        return None
     out = {}
     for ev in record['events']:
         if not isinstance(ev, dict):
             return None
         key, outcome = ev.get('key'), ev.get('outcome')
-        if not isinstance(key, str) or not key or key in out or outcome not in guard_sweep_runner.OUTCOMES \
+        if not isinstance(key, str) or not key or key in out \
+                or type(outcome) is not str or outcome not in guard_sweep_runner.OUTCOMES \
                 or not isinstance(ev.get('test_id'), str) or not ev['test_id'] \
-                or (outcome in ('FAIL', 'ERROR') and not _SHA.fullmatch(str(ev.get('fingerprint', '')))):
+                or type(ev.get('structural')) is not bool \
+                or (outcome in ('FAIL', 'ERROR')
+                    and (type(ev.get('fingerprint')) is not str or not _SHA.fullmatch(ev['fingerprint']))):
             return None
         out[key] = ev
+    if not _accounted(count, collected, out.values()):
+        return None
+    if 'was_successful' in record and record['was_successful'] is not (
+            not any(e['outcome'] in _FAILURES for e in out.values())):
+        return None
     return out
 
 
@@ -329,7 +373,8 @@ def exit_code_fits(rc, record: dict, idx: dict) -> bool:
 def baseline_state(rc, record, expect_modules=(), env: dict | None = None) -> str:
     """PASS, or why the baseline of a module carries no result.
 
-    TIMEOUT; INCOMPLETE (no valid record); NO_TESTS (nothing ran); RED (any
+    TIMEOUT; INCOMPLETE (no valid record); NO_TESTS (nothing ran, or every test
+    was skipped: unittest counts a skip as a run and exits 0); RED (any
     FAIL / ERROR / XPASS, integrity tests and fixtures included: a stale pin must
     turn the baseline red; also every non-zero exit code, whatever the events
     say); NOT_REACHED (the swept module was never imported).
@@ -343,6 +388,8 @@ def baseline_state(rc, record, expect_modules=(), env: dict | None = None) -> st
         return 'NO_TESTS'
     if rc != 0 or any(ev['outcome'] in _FAILURES for ev in idx.values()):
         return 'RED'
+    if not any(ev['outcome'] == 'PASS' for ev in idx.values()):
+        return 'NO_TESTS'
     loaded = record.get('modules_loaded') or {}
     if any(loaded.get(m) is not True for m in expect_modules):
         return 'NOT_REACHED'
@@ -377,6 +424,7 @@ def judge_mutant(base_idx: dict, rc, record, env: dict | None = None) -> dict:
         return out
     candidates = [_brief(ev) for ev in behav
                   if ev['outcome'] == 'FAIL' and ev.get('origin') == 'test'
+                  and (base_idx.get(ev['key']) or {}).get('test_id') == ev['test_id']
                   and (base_idx.get(ev['key']) or {}).get('outcome') == 'PASS']
     if candidates:
         out.update(mutant='CANDIDATE', candidates=sorted(candidates, key=lambda c: c['key']))
@@ -414,6 +462,7 @@ def judge_replay(candidates: list, rc, record, env: dict | None = None, outcome:
         return 'UNVERIFIED', []
     witnesses = [c for c in candidates
                  if (idx.get(c['key']) or {}).get('outcome') == outcome
+                 and idx[c['key']]['test_id'] == c['test_id']
                  and idx[c['key']].get('fingerprint') == c['fingerprint']]
     if witnesses and not exit_code_fits(rc, record, idx):
         return 'UNVERIFIED', []
@@ -442,7 +491,8 @@ def judge_control(witnesses: list, rc, record, env: dict | None = None) -> tuple
         return 'DIRTY', []
     if not exit_code_fits(rc, record, idx):
         return 'DIRTY', []
-    clean = [w for w in witnesses if (idx.get(w['key']) or {}).get('outcome') == 'PASS']
+    clean = [w for w in witnesses if (idx.get(w['key']) or {}).get('outcome') == 'PASS'
+             and idx[w['key']]['test_id'] == w['test_id']]
     return ('CLEAN' if clean else 'DIRTY'), clean
 
 
@@ -587,8 +637,12 @@ def environment(repo: pathlib.Path) -> dict:
             'runner_sha256': _sha256(RUNNER.read_bytes())}
 
 
-def _run(work: pathlib.Path, tests: list, timeout_s: float, out: pathlib.Path, expect=()):
-    """(returncode or None on timeout, runner record or None)."""
+def _run(work: pathlib.Path, tests: list, timeout_s: float, out: pathlib.Path, expect=(), diagnostics=None):
+    """(returncode or None on timeout, runner record or None).
+
+    ``diagnostics`` (a dict, W29.2) receives why there is no usable record; it
+    never influences a verdict.
+    """
     if not tests:
         raise ValueError('EMPTY_SELECTION')          # never hand an empty list to a runner
     # The worker runs in ``work``: a relative path would be written there and read here.
@@ -604,11 +658,30 @@ def _run(work: pathlib.Path, tests: list, timeout_s: float, out: pathlib.Path, e
         r = subprocess.run([*cmd, '--', *tests], cwd=work, env=env, stdin=subprocess.DEVNULL,
                            capture_output=True, timeout=timeout_s)
     except subprocess.TimeoutExpired:
+        if diagnostics is not None:
+            diagnostics['record_status'] = 'TIMEOUT'
         return None, None
+    record = None
     try:
         record = json.loads(out.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        record = None
+        status = 'READ'
+    except FileNotFoundError:
+        status = 'MISSING'
+    except OSError:
+        status = 'UNREADABLE'
+    except UnicodeDecodeError:
+        status = 'INVALID_ENCODING'
+    except ValueError:
+        status = 'INVALID_JSON'
+    if diagnostics is not None:
+        diagnostics['record_status'] = status
+        if isinstance(record, dict) and isinstance(record.get('events'), list):
+            diagnostics['raw_event_count'] = len(record['events'])
+        # Never include paths, messages, test inputs or raw stderr; an unlisted class
+        # is reported as OTHER, not left out (the TypeError of W29.2 was unlisted).
+        if r.returncode and r.stderr.strip():
+            last = r.stderr[-4096:].rstrip().splitlines()[-1].split(b':', 1)[0].decode('ascii', 'replace')
+            diagnostics['stderr_last_line_class'] = last if last in _WORKER_ERRORS else 'OTHER'
     return r.returncode, record
 
 
@@ -645,8 +718,10 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
             tests = tests_for(rel, repo)
             expect = [_module_name(rel)]
             rc, idx, outcomes = None, None, {}
+            diagnostics = {}
             if tests:
-                rc, record = _run(works[0], tests, timeout_s, records / 'baseline.json', expect)
+                rc, record = _run(works[0], tests, timeout_s, records / 'baseline.json', expect,
+                                  diagnostics=diagnostics)
                 state = baseline_state(rc, record, expect, env)
                 idx = index_run(record, env) if state == 'PASS' else None
                 outcomes = {k: ev['outcome'] for k, ev in sorted((index_run(record, env) or {}).items())}
@@ -661,6 +736,9 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
                                       'baseline_exit_code': rc,
                                       'source_sha256': _sha256(sources[rel]),
                                       'guards': len({p[1]['key'] for p in plan if p[0] == rel})}
+
+            if diagnostics and state != 'PASS':
+                result['modules'][rel]['baseline_diagnostics'] = diagnostics
 
         def one(index):
             rel, guard, kind = plan[index]
@@ -682,6 +760,8 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
                 target.write_bytes(mutated)
                 rc, record = _run(work, tests, timeout_s, records / f'm{lane_no}.json', [_module_name(rel)])
                 judged = judge_mutant(base_idx, rc, record, env)
+                if judged['mutant'] in ('CANDIDATE', 'PASS') and record['collected'] != base_collected[rel]:
+                    judged = {'mutant': 'INCOMPLETE'}       # another selection says nothing about this one
                 rec['mutant'] = judged['mutant']
                 exit_codes = rec['exit_codes'] = {'mutant': rc}       # None: timeout
                 if isinstance(record, dict):              # same selection collected the same tests?
@@ -809,7 +889,8 @@ def main(argv=None) -> int:
         and not witnesses and not unexecuted and not mismatched and bool(result['cases'])
     for rel, mod in sorted(result['modules'].items()):
         if mod['baseline'] != 'PASS':
-            print(f"  BASELINE {mod['baseline']} {rel} (exit code {mod['baseline_exit_code']})")
+            print(f"  BASELINE {mod['baseline']} {rel} (exit code {mod['baseline_exit_code']}) "
+                  f"{json.dumps(mod.get('baseline_diagnostics', {}), sort_keys=True)}")
     for c in result['cases']:
         if c['verdict'] != 'KILLED':
             ident = f"{c['kind']} {c['key']}"
