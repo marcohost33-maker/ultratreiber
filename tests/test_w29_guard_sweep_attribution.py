@@ -21,6 +21,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+from tests._outcome import outcome
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 try:
@@ -207,7 +209,7 @@ class PinnedSelection(unittest.TestCase):
                 'REFUSE src/a.py|b': {'witness': name},
                 'REFUSE src/a.py|c': {}}
         selected = ['tests.test_other']
-        self.assertEqual(gs.with_pinned_tests('src/a.py', selected, pins), ['tests.test_other', name])
+        self.assertEqual(outcome(gs.with_pinned_tests, 'src/a.py', selected, pins), ['tests.test_other', name])
         self.assertEqual(selected, ['tests.test_other'])                    # the input is not changed
         self.assertEqual(gs.with_pinned_tests('src/a.py', ['tests.test_extra'], pins),
                          ['tests.test_extra'])
