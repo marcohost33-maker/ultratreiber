@@ -39,7 +39,7 @@
    "class": "EQUIVALENT",
    "condition": "len(payload) > MAX_WIRE",
    "reason": "The envelope has a fixed shape (protocol tag, operation, canonical 36-character id) and is far below MAX_WIRE; no accepted argument can make it longer.",
-   "witness": "tests.test_w28_equivalence_witnesses.EnvelopeLengthIsFixed.test_every_canonical_uuid_gives_the_same_length_far_below_max_wire"
+   "witness": "tests.test_w28_credentialed_length.CredentialedLength.test_fixed_envelope"
   },
   {
    "kind": "ADMIT",

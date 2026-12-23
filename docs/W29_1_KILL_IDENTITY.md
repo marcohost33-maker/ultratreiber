@@ -93,6 +93,30 @@ involved; the pins are unchanged.
 Discriminated by `evidence/w29_2_dk_spec.json`. Verified on Windows only; the
 Linux sweep is evidenced by CI, not here.
 
+## W29.3 - witnesses that compare, and witnesses that run
+
+The ubuntu sweep of run 50782389773 left 95 unpinned non-kills, 94 of them
+`ERROR_IN_TEST`: the tests noticed the mutant, but let the exception escape
+instead of comparing it. The rules above are unchanged; the tests are.
+
+* `tests/_outcome.py` (`refused`, `accepted`, `outcome`) turns an unexpected
+  outcome into a failure that names the observed type. `AssertionError`,
+  `SkipTest` and non-`Exception`s pass through untouched.
+* **The witness a pin names is part of the selection of the pinned module**
+  (`with_pinned_tests`), also if `tests_for` does not find it. A name that cannot
+  be selected (malformed, or an excluded module) stops the sweep before the first
+  work copy with `WITNESS_NOT_SELECTABLE: <pin> -> <witness>`. A skipped, failing
+  or non-existent witness ends the run with exit code 1.
+* The `SIZE_LIMIT` pin of `send_readonly_request` named the envelope witness of
+  `fd_handoff`, which never calls `credentialed_handoff`. Its witness is now
+  `tests/test_w28_credentialed_length.py`, which reads what the real sender put on
+  a real `SO_PASSCRED` channel. It runs on **Linux only**; a portable class checks
+  the same bytes without the kernel. The `fd_handoff` witness still rebuilds its
+  envelope instead of calling `send_approved_fd`.
+
+Verified on Windows only. How many of the 95 are killed now is decided by the
+Linux sweep in CI, not here.
+
 ## Known limits
 
 * Reason normalization runs the long-hex rule before the decimal rule, so a

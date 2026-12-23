@@ -188,8 +188,18 @@ class PinnedSelection(unittest.TestCase):
         refs = gs.load_baseline(ROOT / 'evidence/w31_guard_sweep_baseline.json')
         path = 'udx_ref/credentialed_handoff.py'
         self.assertEqual(gs.with_pinned_tests(path, [], refs),
-                         ['tests.test_w28_equivalence_witnesses.EnvelopeLengthIsFixed.'
-                          'test_every_canonical_uuid_gives_the_same_length_far_below_max_wire'])
+                         ['tests.test_w28_credentialed_length.CredentialedLength.test_fixed_envelope'])
+
+    def test_every_recorded_witness_names_the_module_it_covers(self):
+        # A selected witness that never touches the pinned module passes whatever the
+        # module does. The pin on credentialed_handoff named such a witness until W29.3.
+        for file in ('w31_guard_sweep_baseline.json', 'w29_windows_guard_sweep_baseline.json'):
+            for ident, entry in sorted(gs.load_baseline(ROOT / 'evidence' / file).items()):
+                if entry.get('witness'):
+                    with self.subTest(ident=ident):
+                        rel = ident.split(' ', 1)[1].split('|', 1)[0]
+                        module = '.'.join(entry['witness'].split('.')[:2])
+                        self.assertIn(module, gs.tests_for(rel))
 
     def test_no_duplicate_or_unrelated(self):
         name = 'tests.test_extra.X.test_count'
