@@ -51,7 +51,8 @@ class _FixedEnvelope:
 @unittest.skipUnless(sender.available(), 'Linux SO_PASSCRED required')
 class CredentialedLength(_FixedEnvelope, unittest.TestCase):
     def observe(self, rid):
-        left, right = sender.credentialed_pair()             # one pair per id: no packet is left over
+        with accepted(self, sender.HandoffError):
+            left, right = sender.credentialed_pair()         # one pair per id: no packet is left over
         with left, right:
             fd = os.open(os.devnull, os.O_RDONLY)
             try:
