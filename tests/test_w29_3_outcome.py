@@ -70,7 +70,8 @@ class OutcomeHelpers(unittest.TestCase):
                 ('misworded', lambda: boom(Denied('OTHER')), '^CODE$', 'Denied: OTHER')):
             with self.subTest(case=name):
                 ev = self.refuse(action, regex)
-                self.assertEqual((ev['outcome'], ev['origin']), ('FAIL', 'test'))
+                # .get: a green event has no origin; a KeyError here would be an error, not a comparison
+                self.assertEqual((ev['outcome'], ev.get('origin')), ('FAIL', 'test'))
                 self.assertIn(seen, ev['reason'])
                 self.assertIn('expected Denied', ev['reason'])
                 self.assertIn('test_w29_3_outcome.py:', ev['reason'])
@@ -78,10 +79,10 @@ class OutcomeHelpers(unittest.TestCase):
     def test_refused_positive_control_is_a_failure_and_a_foreign_error_stays_an_error(self):
         self.assertEqual(self.accept(lambda: None)['outcome'], 'PASS')
         ev = self.accept(lambda: boom(Denied('CODE')))
-        self.assertEqual((ev['outcome'], ev['origin']), ('FAIL', 'test'))
+        self.assertEqual((ev['outcome'], ev.get('origin')), ('FAIL', 'test'))
         self.assertIn('Denied: CODE', ev['reason'])
         ev = self.accept(lambda: boom(KeyError('k')))
-        self.assertEqual((ev['outcome'], ev['exc_type']), ('ERROR', 'builtins.KeyError'))
+        self.assertEqual((ev['outcome'], ev.get('exc_type')), ('ERROR', 'builtins.KeyError'))
 
     def test_an_assertion_of_the_code_under_test_is_not_translated(self):
         # Compiled under a path outside tests/: origin ``code`` is no kill for the sweep.
@@ -93,7 +94,8 @@ class OutcomeHelpers(unittest.TestCase):
                             ('outcome', lambda fn: self.event(lambda test: outcome(fn)))):
             with self.subTest(helper=name):
                 ev = probe(production)
-                self.assertEqual((ev['outcome'], ev['origin'], ev['reason']), ('FAIL', 'code', 'production assert'))
+                self.assertEqual((ev['outcome'], ev.get('origin'), ev.get('reason')),
+                                 ('FAIL', 'code', 'production assert'))
 
     def test_skip_and_interrupts_pass_through(self):
         self.assertEqual(self.refuse(lambda: boom(unittest.SkipTest('later')))['outcome'], 'SKIP')
