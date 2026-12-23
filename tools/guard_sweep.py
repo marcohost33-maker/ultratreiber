@@ -286,7 +286,12 @@ def tests_for(rel: str, repo: pathlib.Path = REPO) -> list:
 
 
 def with_pinned_tests(rel: str, selected: list[str], pins: dict) -> list[str]:
-    """Include each declared witness once, even for an indirect dependency."""
+    """Include each declared witness once, even for an indirect dependency.
+
+    ``tests_for`` selects by module name in the test's text; a witness that reaches
+    the guard some other way would never run. A name that cannot be selected
+    (malformed, or a module in ``EXCLUDED_TESTS``) raises: it must not vanish.
+    """
     result = list(selected)
     for ident, entry in sorted(pins.items()):
         witness = entry.get("witness")
@@ -296,7 +301,7 @@ def with_pinned_tests(rel: str, selected: list[str], pins: dict) -> list[str]:
         if (len(parts) != 4 or parts[0] != "tests" or not parts[1].startswith("test_")
                 or not parts[3].startswith("test_") or not all(p.isidentifier() for p in parts)
                 or parts[1] in EXCLUDED_TESTS):
-            raise ValueError("invalid or excluded witness test name")
+            raise ValueError(f'WITNESS_NOT_SELECTABLE: {ident} -> {witness}')
         if ".".join(parts[:2]) not in result and witness not in result:
             result.append(witness)
     return result
@@ -709,6 +714,9 @@ def _module_name(rel: str) -> str:
 def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_tree=None,
           confirm: bool = True, progress=None, pins=None) -> dict:
     copy_tree = copy_tree or dk_runner._copy_tree
+    # W29.3: for all modules before the first work copy; an unselectable witness of the
+    # last module must not surface after the baselines of the others have run.
+    selections = {rel: with_pinned_tests(rel, tests_for(rel, repo), pins or {}) for rel in modules}
     plan = []
     sources = {}
     for rel in modules:
@@ -732,7 +740,7 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
         records.mkdir()
         baselines, base_collected = {}, {}
         for rel in modules:
-            tests = with_pinned_tests(rel, tests_for(rel, repo), pins or {})
+            tests = selections[rel]
             expect = [_module_name(rel)]
             rc, idx, outcomes = None, None, {}
             diagnostics = {}
@@ -888,7 +896,8 @@ def main(argv=None) -> int:
     for item in witnesses:
         print(f'  MISSING_WITNESS {item}')
     progress = (lambda line: print(line, file=sys.stderr, flush=True)) if args.progress else None
-    result = sweep(args.modules, args.jobs, args.timeout, confirm=not args.no_confirm, progress=progress, pins=baseline)
+    result = sweep(args.modules, args.jobs, args.timeout, confirm=not args.no_confirm, progress=progress,
+                   pins=baseline)
     result['confirm_kills'] = not args.no_confirm
     survivors = not_killed(result['cases'])
     result.update(compare(survivors, baseline))
