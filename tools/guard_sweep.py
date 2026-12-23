@@ -285,6 +285,23 @@ def tests_for(rel: str, repo: pathlib.Path = REPO) -> list:
     return out
 
 
+def with_pinned_tests(rel: str, selected: list[str], pins: dict) -> list[str]:
+    """Include each declared witness once, even for an indirect dependency."""
+    result = list(selected)
+    for ident, entry in sorted(pins.items()):
+        witness = entry.get("witness")
+        if not witness or ident.split(" ", 1)[1].split("|", 1)[0] != rel:
+            continue
+        parts = witness.split(".")
+        if (len(parts) != 4 or parts[0] != "tests" or not parts[1].startswith("test_")
+                or not parts[3].startswith("test_") or not all(p.isidentifier() for p in parts)
+                or parts[1] in EXCLUDED_TESTS):
+            raise ValueError("invalid or excluded witness test name")
+        if ".".join(parts[:2]) not in result and witness not in result:
+            result.append(witness)
+    return result
+
+
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -690,7 +707,7 @@ def _module_name(rel: str) -> str:
 
 
 def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_tree=None,
-          confirm: bool = True, progress=None) -> dict:
+          confirm: bool = True, progress=None, pins=None) -> dict:
     copy_tree = copy_tree or dk_runner._copy_tree
     plan = []
     sources = {}
@@ -715,7 +732,7 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
         records.mkdir()
         baselines, base_collected = {}, {}
         for rel in modules:
-            tests = tests_for(rel, repo)
+            tests = with_pinned_tests(rel, tests_for(rel, repo), pins or {})
             expect = [_module_name(rel)]
             rc, idx, outcomes = None, None, {}
             diagnostics = {}
@@ -871,7 +888,7 @@ def main(argv=None) -> int:
     for item in witnesses:
         print(f'  MISSING_WITNESS {item}')
     progress = (lambda line: print(line, file=sys.stderr, flush=True)) if args.progress else None
-    result = sweep(args.modules, args.jobs, args.timeout, confirm=not args.no_confirm, progress=progress)
+    result = sweep(args.modules, args.jobs, args.timeout, confirm=not args.no_confirm, progress=progress, pins=baseline)
     result['confirm_kills'] = not args.no_confirm
     survivors = not_killed(result['cases'])
     result.update(compare(survivors, baseline))

@@ -85,3 +85,48 @@ class Attribution(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PinnedSelection(unittest.TestCase):
+    def test_recorded_baseline(self):
+        refs = gs.load_baseline(ROOT / 'evidence/w31_guard_sweep_baseline.json')
+        path = 'udx_ref/credentialed_handoff.py'
+        selected = gs.with_pinned_tests(path, [], refs)
+        self.assertTrue(any(n.startswith('tests.test_w28_equivalence_witnesses.EnvelopeLengthIsFixed.')
+                            for n in selected))
+
+    def test_no_duplicate_or_unrelated(self):
+        name = 'tests.test_extra.X.test_count'
+        pins = {'ADMIT src/a.py|a': {'witness': name},
+                'REFUSE src/a.py|b': {'witness': name}}
+        self.assertEqual(gs.with_pinned_tests('src/a.py', [], pins), [name])
+        self.assertEqual(gs.with_pinned_tests('src/a.py', ['tests.test_extra'], pins),
+                         ['tests.test_extra'])
+        self.assertEqual(gs.with_pinned_tests('src/b.py', [], pins), [])
+
+    def test_invalid_id(self):
+        with self.assertRaises(ValueError):
+            gs.with_pinned_tests('src/a.py', [], {'ADMIT src/a.py|x': {'witness': 'other'}})
+
+    def test_explicit_witness_executes(self):
+        import tempfile, shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / 'tree'
+            for folder in ('udx_ref', 'tests', 'tools'):
+                (root / folder).mkdir(parents=True)
+                (root / folder / '__init__.py').write_text('')
+            (root / 'udx_ref/example.py').write_text('TOTAL = 1' + chr(10))
+            (root / 'tests/test_regular.py').write_text(
+                'import unittest\nfrom udx_ref import example\nclass Case(unittest.TestCase):\n'
+                '    def test_total(self): self.assertEqual(example.TOTAL, 1)\n')
+            (root / 'tests/test_extra.py').write_text(
+                'import unittest\nclass X(unittest.TestCase):\n'
+                '    def test_count(self): self.assertEqual(2 + 2, 4)\n')
+            path = 'udx_ref/example.py'
+            name = 'tests.test_extra.X.test_count'
+            pins = {'ADMIT '+path+'|a': {'witness': name}}
+            self.assertEqual(gs.tests_for(path, root), ['tests.test_regular'])
+            result = gs.sweep([path], 1, 60., repo=root, pins=pins,
+                              copy_tree=lambda dest: shutil.copytree(root, dest, dirs_exist_ok=True))
+            self.assertEqual(result['modules'][path]['baseline_outcomes'].get(name), 'PASS')
+            self.assertEqual(gs.unexecuted_witnesses(pins, result['modules']), [])
