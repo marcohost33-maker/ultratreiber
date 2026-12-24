@@ -15,8 +15,8 @@ values". The runs below are those witnesses. One pin did not hold:
   INTEGER -> OverflowError). All three now refuse typed.
 
 The three remaining EQUIVALENT pins get witnesses that exercise their
-boundaries: the handoff envelopes have one fixed length for every accepted
-argument, and a file that grows past the limit after admission is refused as
+boundaries: the handoff envelopes have one length for a sample of accepted ids
+(the argument for all ids is in ``test_w29_fd_handoff_length``), and a file that grows past the limit after admission is refused as
 RESOURCE_CHANGED before the size check is reached.
 """
 from __future__ import annotations
@@ -148,11 +148,12 @@ class DurableClockRange(unittest.TestCase):
 
 
 class EnvelopeLengthIsFixed(unittest.TestCase):
-    """Witness for the two SIZE_LIMIT pins of send_approved_fd / send_readonly_request.
+    """W28 witness for the two SIZE_LIMIT pins of send_approved_fd / send_readonly_request.
 
-    Only a canonical 36-character UUID passes the argument check, and UUID
-    characters need no JSON escaping; protocol tag and operation are
-    constants. So the envelope has one length for every accepted argument.
+    Kept as the witness the recorded W28 baseline names; since W29.3 the current
+    baseline names test_w29_fd_handoff_length and test_w28_credentialed_length.
+    This class rebuilds the envelope, so it does not notice a changed serializer,
+    and its 5002 ids are a sample: "every" in the test name means every id drawn.
     """
 
     @staticmethod

@@ -11,6 +11,13 @@ on a real SO_PASSCRED channel, so it runs on Linux only and is skipped elsewhere
 ``SerializedEnvelope`` runs the same checks on every platform: the real
 ``send_readonly_request`` with the transport check and the two socket constants
 replaced. It says nothing about the kernel.
+
+The 66 ids are a sample on two paths, not a proof for every id. The general
+statement is the argument in ``tests/test_w29_fd_handoff_length.py``: a canonical
+id (36 bytes) plus the constant frame (50 bytes) is 86 < 128. It rests on the id
+rule, the constants and the serialization, and a change of any of them needs a
+new argument. This sender imports the rule and the constants from ``fd_handoff``;
+that file holds the rule and the import, this one the length.
 """
 import array
 import json
@@ -38,14 +45,12 @@ class _FixedEnvelope:
     """``observe(request_id)`` returns the bytes one real send produced."""
 
     def check_every_id(self):
-        lengths = set()
         for i, rid in enumerate(_request_ids()):
             with self.subTest(case=i):
                 data = self.observe(rid)
                 self.assertEqual(json.loads(data), {'v': sender.PROTOCOL, 'op': sender.OPERATION, 'id': rid})
+                self.assertEqual(len(data), 36 + 50)         # id + constant frame, see the module docstring
                 self.assertLess(len(data), sender.MAX_WIRE // 2)
-                lengths.add(len(data))
-        self.assertEqual(len(lengths), 1)
 
 
 @unittest.skipUnless(sender.available(), 'Linux SO_PASSCRED required')
@@ -75,6 +80,20 @@ class CredentialedLength(_FixedEnvelope, unittest.TestCase):
 
     def test_fixed_envelope(self):
         self.check_every_id()
+
+
+class RefusedPair(unittest.TestCase):
+    """Portable: only ``observe`` of the Linux witness is called, and no socket is opened."""
+
+    def test_refused_pair_is_a_failure_that_names_the_reason(self):
+        witness, observed = CredentialedLength('test_fixed_envelope'), None
+        with mock.patch.object(sender, 'credentialed_pair', side_effect=sender.HandoffError('NO_PAIR')):
+            try:
+                witness.observe(_request_ids()[0])
+            except Exception as exc:
+                observed = exc
+        self.assertIsInstance(observed, witness.failureException)
+        self.assertIn('HandoffError: NO_PAIR', str(observed))
 
 
 class SerializedEnvelope(_FixedEnvelope, unittest.TestCase):

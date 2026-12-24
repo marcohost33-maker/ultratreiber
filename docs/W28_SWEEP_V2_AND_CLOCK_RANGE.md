@@ -116,13 +116,16 @@ Baseline `evidence/w28_guard_sweep_baseline.json`: 11 Einträge (W27: 13): 8 DEF
 | Pin | Urteil W28 | Zeuge |
 |---|---|---|
 | `PortalRequest` `BAD_CLOCK` (Deadline) | **widerlegt** (UDX28-02), Pin entfernt, Abweisung getötet | `PortalClockExtremes.test_deadline_overflow_is_reachable_and_refused` |
-| `send_approved_fd` `SIZE_LIMIT` | bestätigt: eine Länge für jede akzeptierte ID | `EnvelopeLengthIsFixed.test_every_canonical_uuid_gives_the_same_length_far_below_max_wire` |
+| `send_approved_fd` `SIZE_LIMIT` | bestätigt: eine Länge in der Stichprobe, allgemein per Argument (unten) | `EnvelopeLengthIsFixed.test_every_canonical_uuid_gives_the_same_length_far_below_max_wire` |
 | `send_readonly_request` `SIZE_LIMIT` | bestätigt (gleiche Hülle) | dito |
 | `ApprovedFdReader.read` `SIZE_LIMIT` (nach Stempel) | bestätigt: Wachstum nach Zulassung ist `RESOURCE_CHANGED` | `GrowthAfterAdmission.test_growth_past_the_limit_is_resource_changed_before_the_size_check` |
 
 Für die Hüllen: Nur eine kanonische 36-Zeichen-UUID besteht die Argumentprüfung; UUID-Zeichen
 brauchen kein JSON-Escaping; Protokoll und Operation sind Konstanten. 5002 IDs ergeben eine einzige
 Länge, weit unter `MAX_WIRE`. Lange oder escapende IDs enden vorher in `BAD_ARGUMENT`.
+Die 5002 IDs sind eine Stichprobe; allgemein folgt die Länge 36 + 50 = 86 < 128 aus der kanonischen
+Form und den Konstanten. Ändern sich Kennungsprüfung, Konstanten oder Serialisierung, braucht es ein
+neues Argument (Zeugen seit W29.3: `docs/W29_1_KILL_IDENTITY.md`).
 
 ## 5. U6-2 und U6-3
 

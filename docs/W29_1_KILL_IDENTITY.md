@@ -111,10 +111,18 @@ instead of comparing it. The rules above are unchanged; the tests are.
   `fd_handoff`, which never calls `credentialed_handoff`. Its witness is now
   `tests/test_w28_credentialed_length.py`, which reads what the real sender put on
   a real `SO_PASSCRED` channel. It runs on **Linux only**; a portable class checks
-  the same bytes without the kernel. The `fd_handoff` witness still rebuilds its
-  envelope instead of calling `send_approved_fd`.
+  the same bytes without the kernel.
+* The `SIZE_LIMIT` pin of `send_approved_fd` named a witness that rebuilt the
+  envelope. Its witness is now `tests/test_w29_fd_handoff_length.py`, which calls
+  the real sender on every platform.
+* **Sample and general statement are separate.** The ids these witnesses send are
+  a sample. That no accepted id reaches the limit follows from the canonical UUID
+  form (36 bytes) and the constant frame (50 bytes): 86 < 128. A change of the id
+  rule, the constants or the serialization needs a new argument; the tests hold
+  all three and turn red.
 
-Verified on Windows only. How many of the 95 are killed now is decided by the
+Discriminated by `evidence/w29_3_dk_spec.json`; the two Linux-only classes that
+use a real socket pair are not mutated there. Verified on Windows only. How many of the 95 are killed now is decided by the
 Linux sweep in CI, not here.
 
 ## Known limits

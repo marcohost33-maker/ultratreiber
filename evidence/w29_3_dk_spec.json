@@ -1,0 +1,96 @@
+{
+ "repo": ".",
+ "test_befehl": [
+  "python",
+  "-m",
+  "pytest"
+ ],
+ "timeout_s": 300,
+ "hinweis": "W29.3: ein abgewiesenes Socketpaar ist ein Fehlschlag des Zeugen, kein Fehler; Zeuge des SIZE_LIMIT-Pins von fd_handoff.send_approved_fd (Kennungsregel, Konstanten, Serialisierung, Grenze). Lauf mit tools/dk_runner.py; alle Faelle laufen auf jeder Plattform. Die Linux-Klassen mit echtem Socketpaar sind hier nicht mutiert.",
+ "faelle": [
+  {
+   "name": "W29.3-DK1 abgewiesenes Socketpaar entweicht als Fehler statt als Fehlschlag (Aenderung in 8334b9a)",
+   "datei": "tests/test_w28_credentialed_length.py",
+   "alt": "        with accepted(self, sender.HandoffError):\n            left, right = sender.credentialed_pair()         # one pair per id: no packet is left over\n",
+   "neu": "        left, right = sender.credentialed_pair()             # one pair per id: no packet is left over\n",
+   "test": "tests/test_w28_credentialed_length.py::RefusedPair::test_refused_pair_is_a_failure_that_names_the_reason"
+  },
+  {
+   "name": "W29.3-DK2 Konstante um ein Zeichen laenger (fd_handoff)",
+   "datei": "udx_ref/fd_handoff.py",
+   "alt": "PROTOCOL = 'udx/fd/0.1'\n",
+   "neu": "PROTOCOL = 'udx/fd/0.10'\n",
+   "test": "tests/test_w29_fd_handoff_length.py::SentEnvelope::test_envelope_is_id_plus_constant_frame"
+  },
+  {
+   "name": "W29.3-DK3 Konstante um ein Zeichen laenger (credentialed_handoff)",
+   "datei": "udx_ref/fd_handoff.py",
+   "alt": "PROTOCOL = 'udx/fd/0.1'\n",
+   "neu": "PROTOCOL = 'udx/fd/0.10'\n",
+   "test": "tests/test_w28_credentialed_length.py::SerializedEnvelope::test_fixed_envelope"
+  },
+  {
+   "name": "W29.3-DK4 Kennungsregel nimmt alles an, was uuid.UUID liest",
+   "datei": "udx_ref/fd_handoff.py",
+   "alt": "        return type(value) is str and str(uuid.UUID(value)) == value and len(value) == 36\n",
+   "neu": "        return type(value) is str and uuid.UUID(value) is not None\n",
+   "test": "tests/test_w29_fd_handoff_length.py::IdRule::test_sender_refuses_other_ids_before_anything_is_sent"
+  },
+  {
+   "name": "W29.3-DK5 Kennungsregel nimmt str-Unterklassen an",
+   "datei": "udx_ref/fd_handoff.py",
+   "alt": "        return type(value) is str and str(uuid.UUID(value)) == value and len(value) == 36\n",
+   "neu": "        return isinstance(value, str) and str(uuid.UUID(value)) == value and len(value) == 36\n",
+   "test": "tests/test_w29_fd_handoff_length.py::IdRule::test_sender_refuses_other_ids_before_anything_is_sent"
+  },
+  {
+   "name": "W29.3-DK6 Kennungsregel gelockert fuer eine Laenge, die keine Stichprobe enthaelt",
+   "datei": "udx_ref/fd_handoff.py",
+   "alt": "        return type(value) is str and str(uuid.UUID(value)) == value and len(value) == 36\n",
+   "neu": "        return type(value) is str and (len(value) == 300 or str(uuid.UUID(value)) == value and len(value) == 36)\n",
+   "test": "tests/test_w29_fd_handoff_length.py::IdRule::test_rule_is_the_one_the_argument_is_about"
+  },
+  {
+   "name": "W29.3-DK7 Sender fragt die Kennungsregel nicht mehr",
+   "datei": "udx_ref/fd_handoff.py",
+   "alt": "    if type(fd) is not int or fd < 0 or not _canonical_uuid(request_id):\n",
+   "neu": "    if type(fd) is not int or fd < 0 or type(request_id) is not str:\n",
+   "test": "tests/test_w29_fd_handoff_length.py::IdRule::test_sender_refuses_other_ids_before_anything_is_sent"
+  },
+  {
+   "name": "W29.3-DK8 credentialed_handoff mit eigener, lockerer Kennungsregel",
+   "datei": "udx_ref/credentialed_handoff.py",
+   "alt": "from .fd_reader import MAX_READ\n",
+   "neu": "from .fd_reader import MAX_READ\n_canonical_uuid = lambda value: type(value) is str\n",
+   "test": "tests/test_w29_fd_handoff_length.py::IdRule::test_both_senders_share_rule_and_constants"
+  },
+  {
+   "name": "W29.3-DK9 Grenze verkleinert: jede Huelle wird abgewiesen",
+   "datei": "udx_ref/fd_handoff.py",
+   "alt": "MAX_WIRE = 256\n",
+   "neu": "MAX_WIRE = 85\n",
+   "test": "tests/test_w29_fd_handoff_length.py::SentEnvelope::test_envelope_is_id_plus_constant_frame"
+  },
+  {
+   "name": "W29.3-DK10 Grenze verkleinert auf genau die Huellenlaenge: nichts wird abgewiesen, der Abstand ist weg",
+   "datei": "udx_ref/fd_handoff.py",
+   "alt": "MAX_WIRE = 256\n",
+   "neu": "MAX_WIRE = 86\n",
+   "test": "tests/test_w29_fd_handoff_length.py::SentEnvelope::test_envelope_is_id_plus_constant_frame"
+  },
+  {
+   "name": "W29.3-DK11 Serialisierung mit Leerzeichen (fd_handoff)",
+   "datei": "udx_ref/fd_handoff.py",
+   "alt": "sort_keys=True, separators=(',', ':')).encode()\n",
+   "neu": "sort_keys=True).encode()\n",
+   "test": "tests/test_w29_fd_handoff_length.py::SentEnvelope::test_envelope_is_id_plus_constant_frame"
+  },
+  {
+   "name": "W29.3-DK12 Serialisierung mit Leerzeichen (credentialed_handoff)",
+   "datei": "udx_ref/credentialed_handoff.py",
+   "alt": "separators=(',', ':'), sort_keys=True).encode('ascii')\n",
+   "neu": "sort_keys=True).encode('ascii')\n",
+   "test": "tests/test_w28_credentialed_length.py::SerializedEnvelope::test_fixed_envelope"
+  }
+ ]
+}

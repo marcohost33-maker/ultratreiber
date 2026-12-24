@@ -38,7 +38,7 @@
    "key": "udx_ref/credentialed_handoff.py|send_readonly_request|HandoffError:SIZE_LIMIT|7159771efed6",
    "class": "EQUIVALENT",
    "condition": "len(payload) > MAX_WIRE",
-   "reason": "The envelope has a fixed shape (protocol tag, operation, canonical 36-character id) and is far below MAX_WIRE; no accepted argument can make it longer.",
+   "reason": "An accepted id is a canonical UUID (36 bytes, nothing to escape), the rest of the envelope is constant (50 bytes): 86 bytes, below MAX_WIRE. This follows from the id rule, the constants and the serialization, not from the ids the witness samples; a change of any of them needs a new argument.",
    "witness": "tests.test_w28_credentialed_length.CredentialedLength.test_fixed_envelope"
   },
   {
@@ -60,8 +60,8 @@
    "key": "udx_ref/fd_handoff.py|send_approved_fd|HandoffError:SIZE_LIMIT|ea184ba04978",
    "class": "EQUIVALENT",
    "condition": "len(message) > MAX_WIRE",
-   "reason": "The envelope has a fixed shape (protocol tag, operation, canonical 36-character id) and is far below MAX_WIRE; no accepted argument can make it longer.",
-   "witness": "tests.test_w28_equivalence_witnesses.EnvelopeLengthIsFixed.test_every_canonical_uuid_gives_the_same_length_far_below_max_wire"
+   "reason": "An accepted id is a canonical UUID (36 bytes, nothing to escape), the rest of the envelope is constant (50 bytes): 86 bytes, below MAX_WIRE. This follows from the id rule, the constants and the serialization, not from the ids the witness samples; a change of any of them needs a new argument.",
+   "witness": "tests.test_w29_fd_handoff_length.SentEnvelope.test_envelope_is_id_plus_constant_frame"
   },
   {
    "kind": "ADMIT",
