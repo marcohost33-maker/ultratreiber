@@ -123,6 +123,8 @@ INTEGRITY_ONLY_TESTS = frozenset((
     # audit() reports the hash drift as a finding, so diagnostic_ok is False for any mutant
     'tests.test_w14_acl_static_gate.W14PortableGateTests.test_current_structural_contract_never_approves_release',
     'tests.test_w15_windows_evidence.PublicPrepAncestryAndPinTests.test_pinned_sources_match_current_tree',
+    # W29.3 (Codex P2 on #11): compares the syntax tree of fd_handoff._canonical_uuid, never its behaviour
+    'tests.test_w29_fd_handoff_length.IdRule.test_rule_is_the_one_the_argument_is_about',
 ))
 # W28.1 (Codex review on #8): a condition may have side effects, e.g.
 # 'if len(raw) > MAX_STATUS or sock.send(raw) != len(raw)'. Replacing it by a bare

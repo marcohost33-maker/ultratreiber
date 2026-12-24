@@ -32,6 +32,7 @@ finally:
 
 PIN = 'tests.test_w14_acl_static_gate.W14AncestryAndPinTests.test_pinned_sources_match_current_tree'
 PIN15 = 'tests.test_w15_windows_evidence.PublicPrepAncestryAndPinTests.test_pinned_sources_match_current_tree'
+PIN_RULE = 'tests.test_w29_fd_handoff_length.IdRule.test_rule_is_the_one_the_argument_is_about'
 BEHAVIOUR = 'tests.test_w12_windows_pipe.WindowsPipeRuntime.test_sid_mismatch_denied'
 
 
@@ -45,7 +46,7 @@ def _event(tid, outcome):
 
 def record(failures=(), errors=()):
     """W29.1: a structured runner record instead of unittest's text output."""
-    tids = [PIN, PIN15, BEHAVIOUR]
+    tids = [PIN, PIN15, PIN_RULE, BEHAVIOUR]
     events = [_event(t, 'FAIL' if t in failures else 'ERROR' if t in errors else 'PASS') for t in tids]
     return {'schema': gs.guard_sweep_runner.SCHEMA, 'completed': True, 'events': events,
             'collected': tids, 'tests_run': len(tids)}
@@ -60,6 +61,12 @@ class Attribution(unittest.TestCase):
         self.assertEqual(judged['mutant'], 'PASS')
         self.assertEqual(judged['integrity'], sorted((PIN, PIN15)))
         self.assertEqual(gs.decide('PASS', judged['mutant']), 'SURVIVED')
+
+    def test_syntax_tree_pin_of_the_id_rule_is_no_kill(self):
+        judged = gs.judge_mutant(BASE, 1, record(failures=(PIN_RULE,)))
+        self.assertEqual((judged['mutant'], judged['integrity']), ('PASS', [PIN_RULE]))
+        judged = gs.judge_mutant(BASE, 1, record(failures=(PIN_RULE, BEHAVIOUR)))
+        self.assertEqual([c['test_id'] for c in judged['candidates']], [BEHAVIOUR])
 
     def test_behavioural_failure_still_is_a_kill_candidate(self):
         # Negative control of the exclusion: a real behavioural failure stays a candidate.
