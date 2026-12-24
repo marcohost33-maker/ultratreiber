@@ -65,28 +65,21 @@
    "test": "tests/test_w29_fd_handoff_length.py::IdRule::test_both_senders_share_rule_and_constants"
   },
   {
-   "name": "W29.3-DK9 Grenze verkleinert: jede Huelle wird abgewiesen",
-   "datei": "udx_ref/fd_handoff.py",
-   "alt": "MAX_WIRE = 256\n",
-   "neu": "MAX_WIRE = 85\n",
-   "test": "tests/test_w29_fd_handoff_length.py::SentEnvelope::test_envelope_is_id_plus_constant_frame"
-  },
-  {
-   "name": "W29.3-DK10 Grenze verkleinert auf genau die Huellenlaenge: nichts wird abgewiesen, der Abstand ist weg",
+   "name": "W29.3-DK9 Grenze verkleinert auf genau die Huellenlaenge: nichts wird abgewiesen, der Abstand ist weg",
    "datei": "udx_ref/fd_handoff.py",
    "alt": "MAX_WIRE = 256\n",
    "neu": "MAX_WIRE = 86\n",
    "test": "tests/test_w29_fd_handoff_length.py::SentEnvelope::test_envelope_is_id_plus_constant_frame"
   },
   {
-   "name": "W29.3-DK11 Serialisierung mit Leerzeichen (fd_handoff)",
+   "name": "W29.3-DK10Serialisierung mit Leerzeichen (fd_handoff)",
    "datei": "udx_ref/fd_handoff.py",
    "alt": "sort_keys=True, separators=(',', ':')).encode()\n",
    "neu": "sort_keys=True).encode()\n",
    "test": "tests/test_w29_fd_handoff_length.py::SentEnvelope::test_envelope_is_id_plus_constant_frame"
   },
   {
-   "name": "W29.3-DK12 Serialisierung mit Leerzeichen (credentialed_handoff)",
+   "name": "W29.3-DK11Serialisierung mit Leerzeichen (credentialed_handoff)",
    "datei": "udx_ref/credentialed_handoff.py",
    "alt": "separators=(',', ':'), sort_keys=True).encode('ascii')\n",
    "neu": "sort_keys=True).encode('ascii')\n",

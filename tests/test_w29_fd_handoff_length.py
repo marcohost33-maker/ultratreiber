@@ -31,7 +31,7 @@ import unittest
 import uuid
 from unittest import mock
 
-from tests._outcome import accepted, outcome, refused
+from tests._outcome import accepted, outcome
 from udx_ref import credentialed_handoff, fd_handoff
 
 SEED = 20261121
@@ -160,8 +160,7 @@ class IdRule(unittest.TestCase):
                           ('int', 36), ('None', None)):
             with self.subTest(case=case):
                 sent = []
-                with refused(self, fd_handoff.HandoffError, '^BAD_ARGUMENT$'):
-                    _send(bad, sent)
+                self.assertEqual(outcome(_send, bad, sent), 'raised udx_ref.fd_handoff.HandoffError: BAD_ARGUMENT')
                 self.assertEqual(sent, [])
 
 
