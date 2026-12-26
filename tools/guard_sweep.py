@@ -47,7 +47,8 @@ one structured event per test and subtest. The invariant:
   ``ERROR_IN_TEST`` a test method raised, no assertion witness (pin ``ERROR_ONLY``)
   ``UNVERIFIED``    an assertion without a green baseline counterpart, raised by
                     code under test (``assert`` in production), a re-run whose
-                    scope differs from the request, or a control that failed
+                    scope differs from the request, or a control that failed;
+                    W29.4: or only tests that read the swept source as text failed
   ``UNRELIABLE``    the re-run did not reproduce any fingerprint
   ``UNCONFIRMED``   ``--no-confirm``: candidates exist, no re-run was made
   ``TIMEOUT`` / ``BASELINE_RED`` block the run.
@@ -117,6 +118,9 @@ EXCLUDED_TESTS = ('test_w26_dk_runner', 'test_w27_guard_sweep', 'test_w28_guard_
 # guard; 29 kills rested on them alone. They still run (a stale pin turns the
 # baseline red), but their failures are never attributed as a kill. Exact test
 # ids, no pattern: a new integrity test must be added here deliberately.
+# W29.4: the list is the reviewed part, not the safety net. A test that reads the
+# swept source and is missing here is recognised by the runner (``reads_source``)
+# and never becomes a kill candidate; alone it leaves the mutant UNVERIFIED.
 INTEGRITY_ONLY_TESTS = frozenset((
     'tests.test_w14_acl_static_gate.W14AncestryAndPinTests.test_pinned_sources_match_current_tree',
     'tests.test_w14_acl_static_gate.W14AncestryAndPinTests.test_source_hash_drift_blocks',
@@ -125,6 +129,17 @@ INTEGRITY_ONLY_TESTS = frozenset((
     'tests.test_w15_windows_evidence.PublicPrepAncestryAndPinTests.test_pinned_sources_match_current_tree',
     # W29.3 (Codex P2 on #11): compares the syntax tree of fd_handoff._canonical_uuid, never its behaviour
     'tests.test_w29_fd_handoff_length.IdRule.test_rule_is_the_one_the_argument_is_about',
+    # W29.4: search or parse the source text and never call the swept code. The first four
+    # were witnesses of 18 windows_pipe mutants (CI run 51570766017), of one as the only one.
+    'tests.test_ut6_02_label_parity.PortableLabelParity.test_source_wiring',
+    'tests.test_w25_principal_matrix.DiscriminationSpec.test_every_mutation_anchor_exists_exactly_once',
+    'tests.test_w25_principal_matrix.SquatterW252.test_python_client_checks_the_label_before_writing',
+    'tests.test_w25_principal_matrix.SquatterW252.test_python_server_requires_equal_integrity',
+    'tests.test_w14_acl_static_gate.W14PortableGateTests.test_client_open_argument_is_read_from_source',
+    'tests.test_w14_acl_static_gate.W14PortableGateTests.test_pipe_flag_regressions_are_rejected',
+    'tests.test_w28_static_gates.AdoptedSocketsSetTheirOwnTimeout'
+    '.test_every_adoption_in_the_repository_configures_blocking_first',
+    'tests.test_w28_static_gates.NoAssertInTheRuntimePackage.test_no_assert_statement',
 ))
 # W28.1 (Codex review on #8): a condition may have side effects, e.g.
 # 'if len(raw) > MAX_STATUS or sock.send(raw) != len(raw)'. Replacing it by a bare
@@ -368,6 +383,7 @@ def index_run(record, env: dict | None = None) -> dict | None:
                 or type(outcome) is not str or outcome not in guard_sweep_runner.OUTCOMES \
                 or not isinstance(ev.get('test_id'), str) or not ev['test_id'] \
                 or type(ev.get('structural')) is not bool \
+                or type(ev.get('reads_source', False)) is not bool \
                 or (outcome in ('FAIL', 'ERROR')
                     and (type(ev.get('fingerprint')) is not str or not _SHA.fullmatch(ev['fingerprint']))):
             return None
@@ -420,9 +436,22 @@ def baseline_state(rc, record, expect_modules=(), env: dict | None = None) -> st
     return 'PASS'
 
 
+BRIEF_REASON = 200
+
+
 def _brief(ev: dict) -> dict:
+    """Evidence entry of the result file. Pure.
+
+    W29.4: the fingerprint binds the whole normalized reason, the entry shows its
+    first ``BRIEF_REASON`` characters. ``reason_truncated`` says that the
+    fingerprint cannot be recomputed from this entry, ``reason_length`` how long
+    the bound text is. False: recomputable with ``guard_sweep_runner.fingerprint``.
+    """
+    reason = str(ev.get('reason', ''))
     return {k: ev.get(k) for k in ('key', 'test_id', 'subtest', 'outcome', 'exc_type', 'origin', 'site',
-                                   'fingerprint')} | {'reason': str(ev.get('reason', ''))[:200]}
+                                   'fingerprint')} | {
+        'reason': reason[:BRIEF_REASON], 'reason_length': len(reason),
+        'reason_truncated': len(reason) > BRIEF_REASON, 'reads_source': ev.get('reads_source', False)}
 
 
 def judge_mutant(base_idx: dict, rc, record, env: dict | None = None) -> dict:
@@ -432,7 +461,8 @@ def judge_mutant(base_idx: dict, rc, record, env: dict | None = None) -> dict:
     CANDIDATE (at least one kill candidate, needs the re-run), ERROR_IN_TEST,
     UNVERIFIED. A candidate is a non-structural, non-integrity event with
     outcome FAIL, origin ``test`` and a fingerprint whose key was PASS in
-    ``base_idx``. INCOMPLETE also covers an exit code that contradicts the record.
+    ``base_idx``, of a test that did not read the swept source (W29.4: a test
+    that reads the text never proves behaviour). INCOMPLETE also covers an exit code that contradicts the record.
     """
     if rc is None:
         return {'mutant': 'TIMEOUT'}
@@ -448,6 +478,7 @@ def judge_mutant(base_idx: dict, rc, record, env: dict | None = None) -> dict:
         return out
     candidates = [_brief(ev) for ev in behav
                   if ev['outcome'] == 'FAIL' and ev.get('origin') == 'test'
+                  and not ev.get('reads_source', False)
                   and (base_idx.get(ev['key']) or ev)['test_id'] == ev['test_id']      # same parent, if known
                   and (base_idx.get(ev['key']) or {}).get('outcome') == 'PASS']
     if candidates:
@@ -758,9 +789,13 @@ def sweep(modules, jobs: int, timeout_s: float, repo: pathlib.Path = REPO, copy_
                 base_collected[rel] = None
             digest = _digest({'tests': tests, 'outcomes': outcomes})
             baselines[rel] = (tests, state, idx, digest)
+            readers = {ev['test_id'] for ev in (index_run(record, env) or {}).values() if ev.get('reads_source')} \
+                if tests else set()
             result['modules'][rel] = {'tests': tests, 'baseline': state, 'baseline_digest': digest,
                                       'baseline_outcomes': outcomes,
                                       'baseline_exit_code': rc,
+                                      # W29.4: tests that read this source and are not in the reviewed list
+                                      'unlisted_source_readers': sorted(readers - INTEGRITY_ONLY_TESTS),
                                       'source_sha256': _sha256(sources[rel]),
                                       'guards': len({p[1]['key'] for p in plan if p[0] == rel})}
 

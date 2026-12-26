@@ -17,7 +17,9 @@ through a ``unittest.TestResult`` subclass and writes one JSON record:
   (``test`` = raised by the test itself or one of the unittest assert helpers it
   called; ``code`` = escaped from code under test, e.g. a production
   ``assert``), the ``site`` (file:line:function, relative to the work copy) and a
-  normalized reason, bound together in a SHA-256 ``fingerprint``.
+  normalized reason, bound together in a SHA-256 ``fingerprint``;
+* ``reads_source`` (W29.4): this test opened a file of an ``--expect-module`` as
+  text or bytes before the event. See ``SourceReads``.
 
 The record is written atomically and only after the whole run completed; a
 killed or crashed worker leaves no record. The worker decides nothing; the
@@ -31,6 +33,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import linecache
 import os
 import platform
 import re
@@ -115,12 +118,63 @@ def _structural(test) -> bool:
     return name in ('_ErrorHolder', '_FailedTest')
 
 
+class SourceReads:
+    """Which tests opened a watched source file as data (W29.4). An audit hook.
+
+    A test that reads the text of the swept module sees every mutant, whether or
+    not the behaviour changed, so its failure is no evidence about a guard. The
+    reads are observed while the test runs, not declared by name: a read through
+    a helper or a tool counts for the test that called it.
+
+    Not a read: the import of the module, and a traceback or warning that prints
+    a source line. A read outside a test (import of a test module, class or
+    module fixture) counts for every test of the ``tests`` modules on the stack.
+
+    Not seen: a child process that reads the file, and a text that an earlier
+    test read and kept (``linecache``, used by ``inspect.getsource``, is emptied
+    before each test).
+    """
+
+    _DISPLAY = ('traceback', 'warnings', '_py_warnings', 'threading')
+    _IMPORT = [('importlib._bootstrap_external', 'get_data'), ('importlib._bootstrap_external', 'get_code')]
+
+    def __init__(self, paths):
+        self.paths = {_norm_path(p) for p in paths}
+        self.names = {os.path.basename(p) for p in self.paths}
+        self.current = None                             # test id between startTest and stopTest
+        self.tests, self.modules = set(), set()
+
+    def audit(self, event, args):
+        if event != 'open' or not args or not isinstance(args[0], (str, bytes, os.PathLike)):
+            return
+        path = os.fsdecode(args[0])
+        if os.path.normcase(os.path.basename(path)) not in self.names or _norm_path(path) not in self.paths:
+            return
+        frame, stack = sys._getframe(1), []
+        while frame is not None:
+            stack.append((str(frame.f_globals.get('__name__', '')), frame.f_code.co_name))
+            frame = frame.f_back
+        if stack[:2] == self._IMPORT:                   # importlib loads the module
+            return
+        opener = next((m for m, _ in stack if m not in ('linecache', 'tokenize')), '')
+        if opener in self._DISPLAY:
+            return
+        if self.current is not None:
+            self.tests.add(self.current)
+        else:
+            self.modules.update(m for m, _ in stack if m.startswith('tests.'))
+
+    def seen(self, test_id: str) -> bool:
+        return test_id in self.tests or '.'.join(test_id.split('.')[:2]) in self.modules
+
+
 class EventResult(unittest.TestResult):
     """TestResult that keeps one structured event per outcome (and the usual lists)."""
 
-    def __init__(self, work: str):
+    def __init__(self, work: str, reads=None):
         super().__init__()
         self.work = work
+        self.reads = reads or SourceReads(())
         self.events = []
         self._seen = {}
         self._started = {}
@@ -134,8 +188,11 @@ class EventResult(unittest.TestResult):
         parent = test.id()
         self._active_ids[id(test)] = parent
         self._started[parent] = time.perf_counter()
+        linecache.clearcache()                          # a cached text would hide the next read
+        self.reads.current = parent
 
     def stopTest(self, test):
+        self.reads.current = None
         self._active_ids.pop(id(test), None)
         super().stopTest(test)
 
@@ -156,7 +213,7 @@ class EventResult(unittest.TestResult):
     def _event(self, test, outcome: str, err=None, skip_reason=None) -> None:
         parent, sub, key = self._ident(test)
         ev = {'key': key, 'test_id': parent, 'subtest': sub, 'outcome': outcome,
-              'structural': _structural(test)}
+              'structural': _structural(test), 'reads_source': self.reads.seen(parent)}
         started = self._started.get(parent)
         if started is not None:
             ev['duration_s'] = round(time.perf_counter() - started, 3)
@@ -218,9 +275,12 @@ def _leaves(suite):
 def run(names: list, out: str, expect_modules: list, work: str) -> int:
     if not names:
         raise SystemExit('EMPTY_SELECTION: refusing to run an empty test selection')
+    reads = SourceReads([os.path.join(work, *m.split('.')) + '.py' for m in expect_modules])
+    if expect_modules:
+        sys.addaudithook(reads.audit)                   # before the test modules are imported
     suite = unittest.defaultTestLoader.loadTestsFromNames(names)
     collected = list(_leaves(suite))
-    result = EventResult(work)
+    result = EventResult(work, reads)
     with warnings.catch_warnings():
         if not sys.warnoptions:                       # like unittest.main / TextTestRunner
             warnings.simplefilter('default')

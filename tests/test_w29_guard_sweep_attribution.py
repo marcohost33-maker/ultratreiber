@@ -7,6 +7,10 @@ tools/guard_sweep.py keeps running them but removes them from kill attribution.
 W29.3: the witness a pin names is part of the selection of the pinned module. A
 witness that cannot be selected, does not exist, is skipped or fails never lets
 the sweep pass.
+
+W29.4 (UDX-PR11 follow-up review): a test that reads the swept source as text never
+proves behaviour. Reviewed text tests are listed by name; any other reader is
+recognised by the runner while it runs, so a forgotten name cannot make a kill.
 """
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ import io
 import json
 import pathlib
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -88,6 +93,41 @@ class Attribution(unittest.TestCase):
         self.assertEqual(gs.judge_mutant(BASE, None, None), {'mutant': 'TIMEOUT'})
         self.assertEqual(gs.judge_mutant(BASE, 1, None), {'mutant': 'INCOMPLETE'})
 
+    def test_source_text_tests_are_no_kill(self):
+        # W29.4: the witnesses of CI run 51570766017 that only searched the source text.
+        for tid in ('tests.test_ut6_02_label_parity.PortableLabelParity.test_source_wiring',
+                    'tests.test_w25_principal_matrix.DiscriminationSpec'
+                    '.test_every_mutation_anchor_exists_exactly_once',
+                    'tests.test_w25_principal_matrix.SquatterW252'
+                    '.test_python_client_checks_the_label_before_writing',
+                    'tests.test_w25_principal_matrix.SquatterW252.test_python_server_requires_equal_integrity'):
+            with self.subTest(tid=tid), mock.patch.dict(globals(), PIN=tid):
+                base = gs.index_run(record())
+                alone = gs.judge_mutant(base, 1, record(failures=(tid,)))
+                self.assertEqual((alone['mutant'], alone['integrity']), ('PASS', [tid]))
+                both = gs.judge_mutant(base, 1, record(failures=(tid, BEHAVIOUR)))
+                self.assertEqual([c['test_id'] for c in both['candidates']], [BEHAVIOUR])
+
+    def test_an_unlisted_source_reader_is_unverified_not_a_kill(self):
+        def run(*readers):
+            r = record(failures=(PIN, BEHAVIOUR))
+            for ev in r['events']:
+                ev['reads_source'] = ev['test_id'] in readers
+            return gs.judge_mutant(BASE, 1, r)
+
+        self.assertEqual(run()['mutant'], 'CANDIDATE')                      # positive control
+        judged = run(BEHAVIOUR)
+        self.assertEqual((judged['mutant'], judged.get('candidates')), ('UNVERIFIED', None))
+        self.assertEqual([(e['test_id'], e['reads_source']) for e in judged['unattributed']], [(BEHAVIOUR, True)])
+        self.assertEqual(gs.decide('PASS', judged['mutant']), 'UNVERIFIED')
+
+    def test_a_malformed_source_flag_is_no_evidence(self):
+        for flag in (None, 0, 1, 'False', []):
+            with self.subTest(flag=flag):
+                r = record()
+                r['events'][0]['reads_source'] = flag
+                self.assertIsNone(gs.index_run(r))
+
     def test_every_listed_integrity_test_exists(self):
         # A renamed test would silently drop out of the list and count as a kill again.
         for tid in sorted(gs.INTEGRITY_ONLY_TESTS):
@@ -151,17 +191,180 @@ EXAMPLE_REL = 'udx_ref/example.py'
 WITNESS = 'tests.test_extra.X.test_count'
 
 
+def write_tree(test, files):
+    tmp = tempfile.TemporaryDirectory(prefix='udx_gs13_')
+    test.addCleanup(tmp.cleanup)
+    root = pathlib.Path(tmp.name) / 'tree'
+    for rel, text in {'udx_ref/__init__.py': '', 'tools/__init__.py': '', 'tests/__init__.py': '',
+                      EXAMPLE_REL: EXAMPLE, **files}.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding='utf-8')
+    return root
+
+
+# Each test sees every mutant of the module, and none of them calls check().
+READERS = '''import inspect
+import pathlib
+import unittest
+
+from tools.reader import source_of
+from udx_ref import example
+
+PATH = pathlib.Path(example.__file__)
+WANT = ('    if n < 0:', '    if n != n:')
+
+
+class Text(unittest.TestCase):
+    def intact(self, text):
+        for line in WANT:
+            self.assertIn(line, text)
+
+    def test_a_getsource(self):
+        self.intact(inspect.getsource(example.check))
+
+    def test_b_getsource_again(self):
+        self.intact(inspect.getsource(example.check))
+
+    def test_c_read_bytes(self):
+        self.intact(PATH.read_bytes().decode())
+
+    def test_d_through_a_tool(self):
+        self.intact(source_of(example))
+'''
+FIXTURES = '''import pathlib
+import unittest
+
+from udx_ref import example
+
+PATH = pathlib.Path(example.__file__)
+
+
+class Fixture(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.text = PATH.read_text()
+
+    def test_e_class_fixture(self):
+        self.assertIn('    if n < 0:', self.text)
+        self.assertIn('    if n != n:', self.text)
+'''
+CONSTANT = '''import pathlib
+import unittest
+
+from udx_ref import example
+
+TEXT = pathlib.Path(example.__file__).read_text()
+
+
+class Constant(unittest.TestCase):
+    def test_f_module_constant(self):
+        self.assertIn('    if n < 0:', TEXT)
+        self.assertIn('    if n != n:', TEXT)
+'''
+READER_TOOL = '''def source_of(module):
+    with open(module.__file__, encoding='utf-8') as fh:
+        return fh.read()
+'''
+# Calls the code. The source file is opened too, but only to load the module and to
+# print a traceback line: neither lets the test see the text.
+CALLER = '''import importlib
+import traceback
+import unittest
+
+from udx_ref import example
+
+
+class Caller(unittest.TestCase):
+    def test_both_directions(self):
+        importlib.reload(example)
+        try:
+            example.check(-1)
+        except example.E as exc:
+            shown = traceback.format_exc()
+            self.assertEqual(str(exc), 'NEGATIVE')
+            self.assertIn('NEGATIVE', shown)
+        else:
+            self.fail('admitted')
+        try:
+            self.assertEqual(example.check(1), 1)
+        except example.E as exc:
+            self.fail(f'refused: {exc}')
+'''
+TEXT_TESTS = {'tests/test_readers.py': READERS, 'tests/test_fixture.py': FIXTURES,
+              'tests/test_constant.py': CONSTANT, 'tools/reader.py': READER_TOOL}
+TEXT_IDS = sorted(['tests.test_readers.Text.' + n for n in (
+    'test_a_getsource', 'test_b_getsource_again', 'test_c_read_bytes', 'test_d_through_a_tool')]
+    + ['tests.test_fixture.Fixture.test_e_class_fixture', 'tests.test_constant.Constant.test_f_module_constant'])
+
+
+class SourceReaders(unittest.TestCase):
+    """W29.4, through the real worker: no name of these tests is listed anywhere."""
+
+    def _sweep(self, files):
+        root = write_tree(self, files)
+        result = gs.sweep([EXAMPLE_REL], 1, 60., repo=root,
+                          copy_tree=lambda dest: shutil.copytree(root, dest, dirs_exist_ok=True))
+        module = result['modules'][EXAMPLE_REL]
+        self.assertEqual(module['baseline'], 'PASS')
+        return module, {(c['line'], c['kind']): c for c in result['cases']}
+
+    def test_text_tests_alone_kill_nothing(self):
+        module, cases = self._sweep(TEXT_TESTS)
+        self.assertEqual(module['unlisted_source_readers'], TEXT_IDS)
+        self.assertEqual(len(cases), 4)
+        for ident, case in cases.items():
+            with self.subTest(ident=ident):                # every form failed, none is evidence
+                self.assertEqual(sorted(e['test_id'] for e in case['unattributed']), TEXT_IDS)
+                self.assertEqual(case['verdict'], 'UNVERIFIED')
+
+    def test_a_calling_test_beside_them_is_the_only_witness(self):
+        module, cases = self._sweep({**TEXT_TESTS, 'tests/test_caller.py': CALLER})
+        self.assertEqual(module['unlisted_source_readers'], TEXT_IDS)
+        killed = {(6, 'ADMIT'), (6, 'REFUSE'), (8, 'REFUSE')}
+        for ident, case in cases.items():
+            with self.subTest(ident=ident):
+                self.assertEqual((case['verdict'], [w['test_id'] for w in case.get('witnesses', ())]),
+                                 ('KILLED', ['tests.test_caller.Caller.test_both_directions'])
+                                 if ident in killed else ('UNVERIFIED', []))
+
+    def test_the_real_text_test_is_seen_and_its_calling_siblings_are_not(self):
+        with tempfile.TemporaryDirectory(prefix='udx_gs14_') as tmp:
+            out = pathlib.Path(tmp) / 'r.json'
+            done = subprocess.run([sys.executable, '-B', str(gs.RUNNER), '--out', str(out),
+                                   '--expect-module=udx_ref.windows_pipe', '--',
+                                   'tests.test_ut6_02_label_parity.PortableLabelParity'],
+                                  cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr[-500:])
+            seen = {e['test_id'].rsplit('.', 1)[1]: e['reads_source']
+                    for e in json.loads(out.read_text(encoding='utf-8'))['events']}
+        self.assertEqual(seen, {'test_source_wiring': True,
+                                'test_label_sddl_maps_exactly_the_supported_levels': False,
+                                'test_label_sddl_refuses_every_other_value': False,
+                                'test_build_sddl_label_follows_the_level_and_nothing_else': False})
+
+
+class EvidenceEntry(unittest.TestCase):
+    """W29.4 (P2 of the same review): an entry says whether its fingerprint can be recomputed."""
+
+    def test_truncation_is_marked_exactly_when_the_fingerprint_cannot_be_recomputed(self):
+        make = gs.guard_sweep_runner.fingerprint
+        for size in (0, 1, 199, 200, 201, 2000):
+            with self.subTest(size=size):
+                ev = _event(BEHAVIOUR, 'FAIL')
+                ev['reason'] = 'r' * size
+                bound = [ev[k] for k in ('key', 'outcome', 'exc_type', 'origin', 'site')]
+                ev['fingerprint'] = make(*bound, ev['reason'])
+                entry = gs._brief(ev)
+                self.assertEqual((len(entry['reason']), entry['reason_length']), (min(size, 200), size))
+                again = make(*(entry[k] for k in ('key', 'outcome', 'exc_type', 'origin', 'site')), entry['reason'])
+                self.assertEqual(entry['reason_truncated'], again != entry['fingerprint'])
+                self.assertEqual(entry['reason_truncated'], size > 200)
+
+
 class PinnedSelection(unittest.TestCase):
     def _tree(self):
-        tmp = tempfile.TemporaryDirectory(prefix='udx_gs13_')
-        self.addCleanup(tmp.cleanup)
-        root = pathlib.Path(tmp.name) / 'tree'
-        for rel, text in {'udx_ref/__init__.py': '', 'tools/__init__.py': '', 'tests/__init__.py': '',
-                          EXAMPLE_REL: EXAMPLE, 'udx_ref/second.py': EXAMPLE,
-                          'tests/test_regular.py': REGULAR, 'tests/test_extra.py': EXTRA}.items():
-            (root / rel).parent.mkdir(parents=True, exist_ok=True)
-            (root / rel).write_text(text, encoding='utf-8')
-        return root
+        return write_tree(self, {'udx_ref/second.py': EXAMPLE, 'tests/test_regular.py': REGULAR,
+                                 'tests/test_extra.py': EXTRA})
 
     @staticmethod
     def _copy(root):
