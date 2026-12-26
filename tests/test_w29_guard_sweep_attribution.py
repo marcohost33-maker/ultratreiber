@@ -314,8 +314,8 @@ class SourceReaders(unittest.TestCase):
         self.assertEqual(len(cases), 4)
         for ident, case in cases.items():
             with self.subTest(ident=ident):                # every form failed, none is evidence
-                self.assertEqual(sorted(e['test_id'] for e in case['unattributed']), TEXT_IDS)
-                self.assertEqual(case['verdict'], 'UNVERIFIED')
+                self.assertEqual((case['verdict'], sorted(e['test_id'] for e in case.get('unattributed', ()))),
+                                 ('UNVERIFIED', TEXT_IDS))
 
     def test_a_calling_test_beside_them_is_the_only_witness(self):
         module, cases = self._sweep({**TEXT_TESTS, 'tests/test_caller.py': CALLER})

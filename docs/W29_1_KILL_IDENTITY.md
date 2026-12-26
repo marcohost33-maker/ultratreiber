@@ -125,7 +125,34 @@ Discriminated by `evidence/w29_3_dk_spec.json`; the two Linux-only classes that
 use a real socket pair are not mutated there. Verified on Windows only. How many of the 95 are killed now is decided by the
 Linux sweep in CI, not here.
 
+## W29.4 - a test that reads the source is not a witness
+
+The follow-up review of CI run 51570766017 found a kill (ADMIT of `info is None`
+in `_verify_pipe_label`) whose only witness searched the source text. Such a test
+fails for the mutant whatever the code does.
+
+* **Observed, not declared.** The runner marks an event `reads_source` when its test
+  opened the swept module as data: `read_text`, `inspect.getsource`, a helper or
+  tool, a class fixture, a constant of the test module. Importing the module and
+  printing a traceback line are not reads. A marked failure is never a kill
+  candidate; alone it leaves the mutant `UNVERIFIED`, which needs a decision.
+* **The name list stays** (`INTEGRITY_ONLY_TESTS`) for reviewed text tests; a
+  mutant that only they notice is `SURVIVED`. Readers that are not listed appear
+  per module as `unlisted_source_readers`. They mix text and calls, e.g. the W14
+  gate audit, and lose their vote as well.
+* **Evidence entries are honest about their length.** `reason` shows 200
+  characters; `reason_truncated` says that the fingerprint cannot be recomputed
+  from the entry, `reason_length` how long the bound text is.
+
+A missing label now has a comparing witness (`tests/test_w29_4_pipe_label_decision.py`).
+Under ADMIT the function raises `TypeError` there instead of admitting the pipe: the
+witness proves the typed refusal, not that the mutant would have let anyone in.
+Discriminated by `evidence/w29_4_dk_spec.json`.
+
 ## Known limits
+
+* `reads_source` sees the process of the test only: not a child process that reads
+  the file, not a text an earlier test read and kept, not a copy at another path.
 
 * Reason normalization runs the long-hex rule before the decimal rule, so a
   float with sixteen or more decimals becomes `1.<HEX>` instead of `<F>`
