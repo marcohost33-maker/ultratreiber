@@ -67,7 +67,7 @@
   {
    "name": "W29.4-DK9 Import des Moduls gilt als Lesen",
    "datei": "tools/guard_sweep_runner.py",
-   "alt": "        if stack[:2] == self._IMPORT:                   # importlib loads the module\n            return\n",
+   "alt": "        if [name for m, name in stack[:2] if m in self._LOADER] == ['get_data', 'get_code']:\n            return                                      # importlib loads the module\n",
    "neu": "",
    "test": "tests/test_w29_guard_sweep_attribution.py::SourceReaders::test_a_calling_test_beside_them_is_the_only_witness"
   },
@@ -112,6 +112,13 @@
    "alt": "        'reason_truncated': len(reason) > BRIEF_REASON,",
    "neu": "        'reason_truncated': False,",
    "test": "tests/test_w29_guard_sweep_attribution.py::EvidenceEntry::test_truncation_is_marked_exactly_when_the_fingerprint_cannot_be_recomputed"
+  },
+  {
+   "name": "W29.4-DK16 nur eine Namensform des Import-Laders erkannt",
+   "datei": "tools/guard_sweep_runner.py",
+   "alt": "    _LOADER = ('_frozen_importlib_external', 'importlib._bootstrap_external')\n",
+   "neu": "    _LOADER = ('importlib._bootstrap_external',)\n",
+   "test": "tests/test_w29_guard_sweep_attribution.py::SourceReaders::test_an_import_is_no_read_under_either_name_of_the_loader"
   }
  ]
 }

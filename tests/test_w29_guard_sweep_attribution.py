@@ -327,6 +327,22 @@ class SourceReaders(unittest.TestCase):
                                  ('KILLED', ['tests.test_caller.Caller.test_both_directions'])
                                  if ident in killed else ('UNVERIFIED', []))
 
+    def test_an_import_is_no_read_under_either_name_of_the_loader(self):
+        # Which name the loader has depends on whether something imported importlib before.
+        target = ROOT / 'udx_ref' / 'core.py'
+        for module, function, read in (('_frozen_importlib_external', 'get_code', False),
+                                       ('importlib._bootstrap_external', 'get_code', False),
+                                       ('importlib._bootstrap_external', 'get_source', True),
+                                       ('some.other_loader', 'get_code', True)):
+            with self.subTest(module=module, function=function):
+                reads = gs.guard_sweep_runner.SourceReads([target])
+                reads.current = 'tests.test_x.X.test_y'
+                scope = {'__name__': module, 'audit': reads.audit, 'path': str(target)}
+                exec(f"def get_data():\n    audit('open', (path, 'r', 0))\n"
+                     f"def {function}():\n    get_data()\n", scope)
+                scope[function]()
+                self.assertEqual(reads.seen('tests.test_x.X.test_y'), read)
+
     def test_the_real_text_test_is_seen_and_its_calling_siblings_are_not(self):
         with tempfile.TemporaryDirectory(prefix='udx_gs14_') as tmp:
             out = pathlib.Path(tmp) / 'r.json'

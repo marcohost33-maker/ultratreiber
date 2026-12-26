@@ -136,7 +136,8 @@ class SourceReads:
     """
 
     _DISPLAY = ('traceback', 'warnings', '_py_warnings', 'threading')
-    _IMPORT = [('importlib._bootstrap_external', 'get_data'), ('importlib._bootstrap_external', 'get_code')]
+    # The frozen loader carries the first name until somebody imports importlib, then the second.
+    _LOADER = ('_frozen_importlib_external', 'importlib._bootstrap_external')
 
     def __init__(self, paths):
         self.paths = {_norm_path(p) for p in paths}
@@ -154,8 +155,8 @@ class SourceReads:
         while frame is not None:
             stack.append((str(frame.f_globals.get('__name__', '')), frame.f_code.co_name))
             frame = frame.f_back
-        if stack[:2] == self._IMPORT:                   # importlib loads the module
-            return
+        if [name for m, name in stack[:2] if m in self._LOADER] == ['get_data', 'get_code']:
+            return                                      # importlib loads the module
         opener = next((m for m, _ in stack if m not in ('linecache', 'tokenize')), '')
         if opener in self._DISPLAY:
             return
