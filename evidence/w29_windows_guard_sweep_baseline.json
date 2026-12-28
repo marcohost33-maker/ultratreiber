@@ -44,13 +44,6 @@
   },
   {
    "kind": "UNTYPED",
-   "key": "udx_ref/windows_pipe.py|client_ping|except:return:READ_TIMEOUT|8059b00f39b6",
-   "class": "ERROR_ONLY",
-   "reason": "W29.1: no assertion witness. 2 test method(s) raised; first AttributeError at tests/test_w12_windows_pipe.py:507:test_squatter_sees_only_identification in tests.test_w12_windows_pipe.WindowsPipeRuntime.test_squatter_sees_only_identification. Error reproduced on re-run: REPRODUCED. Exception is the guard's own: False. Measured on Windows 11 (local), Python 3.14.4. Before W29.1 this counted as a kill (ERROR_IN_TEST).",
-   "review": "OPEN: turn into an assertion kill (test change) or accept"
-  },
-  {
-   "kind": "UNTYPED",
    "key": "udx_ref/windows_pipe.py|client_ping|except:return:WRITE_TIMEOUT|8059b00f39b6",
    "class": "ERROR_ONLY",
    "reason": "W29.1: no assertion witness. 1 test method(s) raised; first KeyError at tests/test_w29_guard_survivors.py:330:test_write_timeout_is_typed in tests.test_w29_guard_survivors.ClientRefusals.test_write_timeout_is_typed. Error reproduced on re-run: REPRODUCED. Exception is the guard's own: False. Measured on Windows 11 (local), Python 3.14.4. Before W29.1 this counted as a kill (ERROR_IN_TEST).",
