@@ -6,7 +6,7 @@
   "pytest"
  ],
  "timeout_s": 300,
- "hinweis": "W29.4: Tests, die den Quelltext lesen, sind keine Zeugen; Entscheidung _verify_pipe_label (fehlendes Label, Untergrenze Medium). Lauf mit tools/dk_runner.py; alle Faelle laufen auf jeder Plattform.",
+ "hinweis": "W29.4: Tests, die den Quelltext lesen, sind keine Zeugen; Entscheidung _verify_pipe_label (fehlendes Label, Untergrenze Medium). Lauf mit tools/dk_runner.py; DK1 bis DK16 laufen auf jeder Plattform, DK17 bis DK19 nur unter Windows.",
  "faelle": [
   {
    "name": "W29.4-DK1 fehlendes Label zugelassen (ADMIT 1130)",
@@ -119,6 +119,27 @@
    "alt": "    _LOADER = ('_frozen_importlib_external', 'importlib._bootstrap_external')\n",
    "neu": "    _LOADER = ('importlib._bootstrap_external',)\n",
    "test": "tests/test_w29_guard_sweep_attribution.py::SourceReaders::test_an_import_is_no_read_under_either_name_of_the_loader"
+  },
+  {
+   "name": "W29.4-DK17 Client lehnt nur ab, wenn er ohnehin schweigt",
+   "datei": "udx_ref/windows_pipe.py",
+   "alt": "            reason, err, label = _verify_pipe_label(api, h, own_rid)\n            if reason is not None:\n",
+   "neu": "            reason, err, label = _verify_pipe_label(api, h, own_rid)\n            if reason is not None and not send:\n",
+   "test": "tests/test_w29_4_pipe_label_decision.py::ClientEffect::test_a_refused_pipe_receives_no_byte_from_a_sending_client"
+  },
+  {
+   "name": "W29.4-DK18 Client schreibt vor der Ablehnung und meldet sent=False",
+   "datei": "udx_ref/windows_pipe.py",
+   "alt": "            reason, err, label = _verify_pipe_label(api, h, own_rid)\n            if reason is not None:\n",
+   "neu": "            reason, err, label = _verify_pipe_label(api, h, own_rid)\n            if send:\n                _overlapped_io(api, h, lambda ov: api.WriteFile(h, b'\\x55', 1, None, ov), time.monotonic() + budget)\n            if reason is not None:\n",
+   "test": "tests/test_w29_4_pipe_label_decision.py::ClientEffect::test_a_refused_pipe_receives_no_byte_from_a_sending_client"
+  },
+  {
+   "name": "W29.4-DK19 sendender Client lehnt jede Pipe ab",
+   "datei": "udx_ref/windows_pipe.py",
+   "alt": "            reason, err, label = _verify_pipe_label(api, h, own_rid)\n            if reason is not None:\n",
+   "neu": "            reason, err, label = _verify_pipe_label(api, h, own_rid)\n            if reason is not None or send:\n",
+   "test": "tests/test_w29_4_pipe_label_decision.py::ClientEffect::test_the_same_sending_client_writes_to_a_medium_pipe"
   }
  ]
 }

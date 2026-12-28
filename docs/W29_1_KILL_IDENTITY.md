@@ -147,6 +147,9 @@ fails for the mutant whatever the code does.
 A missing label now has a comparing witness (`tests/test_w29_4_pipe_label_decision.py`).
 Under ADMIT the function raises `TypeError` there instead of admitting the pipe: the
 witness proves the typed refusal, not that the mutant would have let anyone in.
+The label tests called the client only with `send=False`; a client that refused only
+then passed all of them. The default call (`send=True`) is now compared as well, with
+the bytes that reach the server end.
 Discriminated by `evidence/w29_4_dk_spec.json`.
 
 ## Known limits

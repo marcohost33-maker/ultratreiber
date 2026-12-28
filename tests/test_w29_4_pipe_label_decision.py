@@ -55,8 +55,9 @@ class LabelDecision(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows runtime required')
 class ClientEffect(unittest.TestCase):
-    def _ping(self, label, own):
-        """client_ping against a real pipe -> (reason, sent, label RID), or the escaped exception."""
+    def _ping(self, label, own, send=False):
+        """client_ping against a real pipe -> (reason, sent, label RID), or the escaped exception.
+        ``self.arrived``: the bytes at the server end once the client has closed its handle."""
         api = wp.default_api()
         sid = wp.current_user_sid(api)
         name = wp.PIPE_PREFIX + 'UDX_W294_' + uuid.uuid4().hex
@@ -72,7 +73,11 @@ class ClientEffect(unittest.TestCase):
         self.assertNotIn(pipe, (None, wp.INVALID_HANDLE_VALUE), api.last_error())
         try:
             with mock.patch.object(wp, 'effective_integrity_rid', lambda api: (own, 0)):
-                r = outcome(wp.client_ping, name, send=False, hold_s=0.0, connect_timeout_s=2.0)
+                r = outcome(wp.client_ping, name, send=send, hold_s=0.0, connect_timeout_s=2.0,
+                            response_timeout_s=1.0)
+            buf, n = ctypes.create_string_buffer(8), ctypes.c_ulong(0)
+            # Never blocks: the client is gone, so this returns its bytes or a broken pipe.
+            self.arrived = buf.raw[:n.value] if api.ReadFile(pipe, buf, 8, ctypes.byref(n), None) else b''
         finally:
             api.CloseHandle(pipe)
         return (r.reason, r.sent, r.pipe_label) if isinstance(r, wp.ClientResult) else r
@@ -86,6 +91,19 @@ class ClientEffect(unittest.TestCase):
     def test_the_same_client_accepts_a_medium_pipe(self):
         # Positive control: same seam, same call. SILENT_HOLD = accepted, nothing sent on request.
         self.assertEqual(self._ping('S:(ML;;NWNR;;;ME)', MEDIUM), ('SILENT_HOLD', False, None))
+
+    def test_a_refused_pipe_receives_no_byte_from_a_sending_client(self):
+        # send=True is the default call. A client that refuses only when it would stay
+        # silent anyway passes every label test that calls it with send=False.
+        for label, own, rid in (('', MEDIUM, None), ('S:(ML;;NW;;;LW)', LOW, LOW)):
+            with self.subTest(label=label):
+                self.assertEqual((self._ping(label, own, send=True), self.arrived),
+                                 (('PIPE_LABEL_TOO_LOW', False, rid), b''))
+
+    def test_the_same_sending_client_writes_to_a_medium_pipe(self):
+        # Positive control: the byte does arrive when the label is accepted; nobody answers.
+        self.assertEqual((self._ping('S:(ML;;NWNR;;;ME)', MEDIUM, send=True), self.arrived),
+                         (('READ_TIMEOUT', True, None), b'\x55'))
 
 
 if __name__ == '__main__':
