@@ -1,0 +1,201 @@
+{
+ "repo": ".",
+ "test_befehl": [
+  "python",
+  "-m",
+  "pytest"
+ ],
+ "timeout_s": 180,
+ "hinweis": "W29.1 (K7 on #11, cross-family 1208 UDX-R6-01/02, 1216 R1): kills need a named test, an assertion raised by the test, a green baseline twin, a reproduced fingerprint and a clean control on the restored source. DK1-DK5 carry W27-GS3 and W28-DK10/DK14/DK18/DK19 forward, whose anchors changed with W29.1 (w27 spec: --expect-stale 3, w28 spec: --expect-stale 4; W27-GS6/GS8 stay carried by W28-DK13 and this DK2). DK6-DK19 weaken, forge or over-tighten each comparison of the new verdict; the same trio set ran locally through Vero's diskriminierung.py (21+3 cases, all discriminating).",
+ "faelle": [
+  {
+   "name": "W29.1-DK1 (W27-GS3 neu verankert) Timeout zaehlt als Kill",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if base == 'TIMEOUT' or mutant == 'TIMEOUT' or replay == 'TIMEOUT' \\\n            or (replay == 'KILLED' and control == 'TIMEOUT'):\n        return 'TIMEOUT'\n",
+   "neu": "",
+   "test": "tests/test_w27_guard_sweep.py::Verdicts::test_a_timeout_is_never_a_kill_and_a_red_baseline_is_not_a_result"
+  },
+  {
+   "name": "W29.1-DK2 (W27-GS8/W28-DK14 neu verankert) Mutant wird nach dem Lauf nicht zurueckgeschrieben",
+   "datei": "tools/guard_sweep.py",
+   "alt": "            finally:\n                target.write_bytes(orig)\n            if target.read_bytes() != orig:\n",
+   "neu": "            finally:\n                pass\n            if False:\n",
+   "test": "tests/test_w27_guard_sweep.py::EndToEnd::test_real_sweep_on_a_synthetic_tree_reports_exactly_the_untested_direction"
+  },
+  {
+   "name": "W29.1-DK3 (W28-DK10 neu verankert) Lauf ohne Record (gefaelschte Summary) zaehlt als Kill",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if mutant in ('STRUCTURAL', 'INCOMPLETE'):\n        return 'STRUCTURAL'\n",
+   "neu": "    if mutant in ('STRUCTURAL', 'INCOMPLETE'):\n        return 'KILLED'\n",
+   "test": "tests/test_w29_1_kill_identity.py::ReviewCounterexamplesEndToEnd::test_forged_summary_is_structural_not_killed"
+  },
+  {
+   "name": "W29.1-DK4 (W28.1-DK18 neu verankert) nicht reproduzierter Kill zaehlt",
+   "datei": "tools/guard_sweep.py",
+   "alt": "        return replay if replay in ('UNRELIABLE', 'UNVERIFIED') else 'UNCONFIRMED'\n",
+   "neu": "        return 'KILLED'\n",
+   "test": "tests/test_w28_guard_sweep_v2.py::W281EndToEnd::test_a_kill_that_does_not_reproduce_is_unreliable"
+  },
+  {
+   "name": "W29.1-DK5 (W28.1-DK19 neu verankert) UNRELIABLE gilt nicht als Nicht-Kill",
+   "datei": "tools/guard_sweep.py",
+   "alt": "NOT_KILLED = ('SURVIVED', 'STRUCTURAL', 'UNRELIABLE', 'ERROR_IN_TEST', 'UNVERIFIED', 'UNCONFIRMED')",
+   "neu": "NOT_KILLED = ('SURVIVED', 'STRUCTURAL', 'ERROR_IN_TEST', 'UNVERIFIED', 'UNCONFIRMED')",
+   "test": "tests/test_w28_guard_sweep_v2.py::RatchetInput::test_survived_structural_and_unreliable_all_need_a_pin"
+  },
+  {
+   "name": "W29.1-DK6 Re-run vergleicht den Fingerprint nicht (UDX-R6-02)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "                 and idx[c['key']].get('fingerprint') == c['fingerprint']]",
+   "neu": "                 and True]",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_same_test_other_reason_on_rerun_is_unreliable"
+  },
+  {
+   "name": "W29.1-DK7 Re-run bindet nur die Ausnahmeklasse (staerkster Faelscher)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "                 and idx[c['key']].get('fingerprint') == c['fingerprint']]",
+   "neu": "                 and idx[c['key']].get('exc_type') == c['exc_type']]",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_same_test_other_reason_on_rerun_is_unreliable"
+  },
+  {
+   "name": "W29.1-DK8 Fingerprint passt nie (Positivkontrolle: sauberer Kill muss KILLED bleiben)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "                 and idx[c['key']].get('fingerprint') == c['fingerprint']]",
+   "neu": "                 and idx[c['key']].get('fingerprint') == 'never']",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_clean_reproduced_assertion_is_killed"
+  },
+  {
+   "name": "W29.1-DK9 Assertion aus dem Pruefling zaehlt wie eine Test-Assertion",
+   "datei": "tools/guard_sweep.py",
+   "alt": "                  if ev['outcome'] == 'FAIL' and ev.get('origin') == 'test'",
+   "neu": "                  if ev['outcome'] == 'FAIL'",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_assertion_raised_by_code_under_test_is_unverified"
+  },
+  {
+   "name": "W29.1-DK10 kein gruener Baseline-Zwilling verlangt",
+   "datei": "tools/guard_sweep.py",
+   "alt": "                  and (base_idx.get(ev['key']) or {}).get('outcome') == 'PASS']",
+   "neu": "                  and True]",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_failure_without_green_baseline_twin_is_unverified"
+  },
+  {
+   "name": "W29.1-DK11 gruener Elterntest vertritt einen unbekannten Subtest (Faelscher)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "                  and (base_idx.get(ev['key']) or {}).get('outcome') == 'PASS']",
+   "neu": "                  and (base_idx.get(ev['test_id']) or {}).get('outcome') == 'PASS']",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_failure_without_green_baseline_twin_is_unverified"
+  },
+  {
+   "name": "W29.1-DK12 Re-run-Scope nicht geprueft",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    requested = {c['test_id'] for c in candidates}\n    if {ev['test_id'] for ev in idx.values()} != requested or set(record.get('collected') or ()) != requested:",
+   "neu": "    requested = {c['test_id'] for c in candidates}\n    if False:",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_rerun_scope_must_be_exactly_the_candidates"
+  },
+  {
+   "name": "W29.1-DK13 ERROR_IN_TEST wird zum Kill",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if mutant in ('ERROR_IN_TEST', 'UNVERIFIED'):\n        return mutant\n",
+   "neu": "    if mutant in ('ERROR_IN_TEST', 'UNVERIFIED'):\n        return 'KILLED'\n",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_error_in_test_is_never_a_kill"
+  },
+  {
+   "name": "W29.1-DK14 Kontrolllauf auf der restaurierten Quelle wird ignoriert (fremder Fehler)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "            return 'KILLED' if control == 'CLEAN' else 'UNVERIFIED'\n",
+   "neu": "            return 'KILLED'\n",
+   "test": "tests/test_w29_1_kill_identity.py::ReviewCounterexamplesEndToEnd::test_unrelated_failure_is_not_a_kill_and_not_a_witness"
+  },
+  {
+   "name": "W29.1-DK15 Pin-Klasse wird nicht gegen das Urteil geprueft",
+   "datei": "tools/guard_sweep.py",
+   "alt": "        if (entry.get('class') == 'ERROR_ONLY') != (c['verdict'] == 'ERROR_IN_TEST'):",
+   "neu": "        if False:",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_pin_class_must_fit_the_verdict"
+  },
+  {
+   "name": "W29.1-DK16 Zeuge muss in der Baseline nicht gelaufen sein",
+   "datei": "tools/guard_sweep.py",
+   "alt": "        if outcome != 'PASS':\n            out.append(f'{ident} -> {witness} ({outcome or \"NOT_RUN\"})')\n",
+   "neu": "        if False:\n            out.append(f'{ident} -> {witness} ({outcome or \"NOT_RUN\"})')\n",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_unexecuted_witnesses"
+  },
+  {
+   "name": "W29.1-DK17 Runner: Fixture- und Importfehler nicht strukturell",
+   "datei": "tools/guard_sweep_runner.py",
+   "alt": "    return name in ('_ErrorHolder', '_FailedTest')\n",
+   "neu": "    return False\n",
+   "test": "tests/test_w29_1_kill_identity.py::StructuredRunner::test_fixture_and_import_failures_are_structural"
+  },
+  {
+   "name": "W29.1-DK18 Runner: jede Assertion gilt als vom Test erhoben",
+   "datei": "tools/guard_sweep_runner.py",
+   "alt": "    kind = 'test' if _under(last.filename, os.path.join(work, 'tests')) else 'code'\n",
+   "neu": "    kind = 'test'\n",
+   "test": "tests/test_w29_1_kill_identity.py::StructuredRunner::test_origin_separates_test_assertions_from_production_asserts"
+  },
+  {
+   "name": "W29.1-DK19 Runner: jede Zahl normalisiert, ein wandernder Grund sieht stabil aus",
+   "datei": "tools/guard_sweep_runner.py",
+   "alt": "_BIGINT = re.compile(r'(?<![\\w.])\\d{4,}(?![\\w.])')",
+   "neu": "_BIGINT = re.compile(r'(?<![\\w.])\\d+(?![\\w.])')",
+   "test": "tests/test_w29_1_kill_identity.py::ReviewCounterexamplesEndToEnd::test_failure_whose_reason_changes_on_rerun_is_unreliable"
+  },
+  {
+   "name": "W29.1-DK20 Grundlinie mit Exit-Code ungleich 0 und gruenen Ereignissen gilt als PASS",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if rc != 0 or any(ev['outcome'] in _FAILURES for ev in idx.values()):\n",
+   "neu": "    if any(ev['outcome'] in _FAILURES for ev in idx.values()):\n",
+   "test": "tests/test_w29_1_kill_identity.py::ReviewCounterexamplesEndToEnd::test_green_events_with_a_dying_process_are_a_red_baseline"
+  },
+  {
+   "name": "W29.1-DK21 TIMEOUT des ERROR-Wiederholungslaufs wird von einem ERROR_ONLY-Pin verdeckt",
+   "datei": "tools/guard_sweep.py",
+   "alt": "                        if again == 'TIMEOUT':\n",
+   "neu": "                        if False:\n",
+   "test": "tests/test_w29_1_kill_identity.py::ReviewCounterexamplesEndToEnd::test_timeout_of_the_error_rerun_blocks_despite_an_error_only_pin"
+  },
+  {
+   "name": "W29.1-DK22 jeder ERROR-Wiederholungslauf blockiert (zu streng, Positivkontrolle)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "                        if again == 'TIMEOUT':\n",
+   "neu": "                        if True:\n",
+   "test": "tests/test_w29_1_kill_identity.py::ReviewCounterexamplesEndToEnd::test_reproduced_error_stays_coverable_by_an_error_only_pin"
+  },
+  {
+   "name": "W29.1-DK23 Mutantenlauf: widersprechender Exit-Code wird fallengelassen",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if idx is None or not exit_code_fits(rc, record, idx):\n",
+   "neu": "    if idx is None:\n",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_exit_code_that_contradicts_the_record_is_no_evidence"
+  },
+  {
+   "name": "W29.1-DK24 Wiederholungslauf: widersprechender Exit-Code wird fallengelassen",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if witnesses and not exit_code_fits(rc, record, idx):\n",
+   "neu": "    if False:\n",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_exit_code_that_contradicts_the_record_is_no_evidence"
+  },
+  {
+   "name": "W29.1-DK25 Kontrolllauf: widersprechender Exit-Code wird fallengelassen",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if not exit_code_fits(rc, record, idx):\n        return 'DIRTY', []\n",
+   "neu": "",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_exit_code_that_contradicts_the_record_is_no_evidence"
+  },
+  {
+   "name": "W29.1-DK26 Kontrolllauf verlangt Exit-Code 0 (zu streng, Positivkontrolle)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    if not exit_code_fits(rc, record, idx):\n        return 'DIRTY', []\n",
+   "neu": "    if rc != 0:\n        return 'DIRTY', []\n",
+   "test": "tests/test_w29_1_kill_identity.py::PureJudges::test_control_with_a_dropped_witness_exits_1_and_stays_clean"
+  },
+  {
+   "name": "W29.1-DK27 Record-Pfad nicht absolut gemacht (Schreiber und Leser getrennt)",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    out = pathlib.Path(os.path.abspath(out))\n",
+   "neu": "",
+   "test": "tests/test_w29_1_kill_identity.py::StructuredRunner::test_relative_record_path_is_read_where_it_was_written"
+  }
+ ]
+}

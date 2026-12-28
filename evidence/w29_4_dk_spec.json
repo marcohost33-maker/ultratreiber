@@ -1,0 +1,145 @@
+{
+ "repo": ".",
+ "test_befehl": [
+  "python",
+  "-m",
+  "pytest"
+ ],
+ "timeout_s": 300,
+ "hinweis": "W29.4: Tests, die den Quelltext lesen, sind keine Zeugen; Entscheidung _verify_pipe_label (fehlendes Label, Untergrenze Medium). Lauf mit tools/dk_runner.py; DK1 bis DK16 laufen auf jeder Plattform, DK17 bis DK19 nur unter Windows.",
+ "faelle": [
+  {
+   "name": "W29.4-DK1 fehlendes Label zugelassen (ADMIT 1130)",
+   "datei": "udx_ref/windows_pipe.py",
+   "alt": "    if info is None:\n        return 'PIPE_LABEL_TOO_LOW', 0, None\n",
+   "neu": "    if ((info is None) and False):\n        return 'PIPE_LABEL_TOO_LOW', 0, None\n",
+   "test": "tests/test_w29_4_pipe_label_decision.py::LabelDecision::test_a_missing_label_is_refused_for_every_own_level"
+  },
+  {
+   "name": "W29.4-DK2 jedes Label gilt als fehlend (REFUSE 1130)",
+   "datei": "udx_ref/windows_pipe.py",
+   "alt": "    if info is None:\n        return 'PIPE_LABEL_TOO_LOW', 0, None\n",
+   "neu": "    if ((info is None) or True):\n        return 'PIPE_LABEL_TOO_LOW', 0, None\n",
+   "test": "tests/test_w29_4_pipe_label_decision.py::LabelDecision::test_medium_and_above_pass_at_the_same_own_level"
+  },
+  {
+   "name": "W29.4-DK3 Untergrenze Medium entfernt (ADMIT 1137)",
+   "datei": "udx_ref/windows_pipe.py",
+   "alt": "    if rid < SECURITY_MANDATORY_MEDIUM_RID:\n",
+   "neu": "    if ((rid < SECURITY_MANDATORY_MEDIUM_RID) and False):\n",
+   "test": "tests/test_w29_4_pipe_label_decision.py::LabelDecision::test_a_label_below_medium_is_refused_even_at_the_same_own_level"
+  },
+  {
+   "name": "W29.4-DK4 jede Stufe zu niedrig (REFUSE 1137)",
+   "datei": "udx_ref/windows_pipe.py",
+   "alt": "    if rid < SECURITY_MANDATORY_MEDIUM_RID:\n",
+   "neu": "    if ((rid < SECURITY_MANDATORY_MEDIUM_RID) or True):\n",
+   "test": "tests/test_w29_4_pipe_label_decision.py::LabelDecision::test_medium_and_above_pass_at_the_same_own_level"
+  },
+  {
+   "name": "W29.4-DK5 Medium selbst zu niedrig (< zu <=)",
+   "datei": "udx_ref/windows_pipe.py",
+   "alt": "    if rid < SECURITY_MANDATORY_MEDIUM_RID:\n",
+   "neu": "    if rid <= SECURITY_MANDATORY_MEDIUM_RID:\n",
+   "test": "tests/test_w29_4_pipe_label_decision.py::LabelDecision::test_medium_and_above_pass_at_the_same_own_level"
+  },
+  {
+   "name": "W29.4-DK6 Operanden getauscht, Low zugelassen",
+   "datei": "udx_ref/windows_pipe.py",
+   "alt": "    if rid < SECURITY_MANDATORY_MEDIUM_RID:\n",
+   "neu": "    if SECURITY_MANDATORY_MEDIUM_RID < rid:\n",
+   "test": "tests/test_w29_4_pipe_label_decision.py::LabelDecision::test_a_label_below_medium_is_refused_even_at_the_same_own_level"
+  },
+  {
+   "name": "W29.4-DK7 Operanden getauscht, High abgewiesen",
+   "datei": "udx_ref/windows_pipe.py",
+   "alt": "    if rid < SECURITY_MANDATORY_MEDIUM_RID:\n",
+   "neu": "    if SECURITY_MANDATORY_MEDIUM_RID < rid:\n",
+   "test": "tests/test_w29_4_pipe_label_decision.py::LabelDecision::test_medium_and_above_pass_at_the_same_own_level"
+  },
+  {
+   "name": "W29.4-DK8 nicht gelisteter Quelltextleser zaehlt als Kandidat",
+   "datei": "tools/guard_sweep.py",
+   "alt": "                  and not ev.get('reads_source', False)\n",
+   "neu": "",
+   "test": "tests/test_w29_guard_sweep_attribution.py::SourceReaders::test_text_tests_alone_kill_nothing"
+  },
+  {
+   "name": "W29.4-DK9 Import des Moduls gilt als Lesen",
+   "datei": "tools/guard_sweep_runner.py",
+   "alt": "        if [name for m, name in stack[:2] if m in self._LOADER] == ['get_data', 'get_code']:\n            return                                      # importlib loads the module\n",
+   "neu": "",
+   "test": "tests/test_w29_guard_sweep_attribution.py::SourceReaders::test_a_calling_test_beside_them_is_the_only_witness"
+  },
+  {
+   "name": "W29.4-DK10 gedruckte Traceback-Zeile gilt als Lesen",
+   "datei": "tools/guard_sweep_runner.py",
+   "alt": "        if opener in self._DISPLAY:\n            return\n",
+   "neu": "",
+   "test": "tests/test_w29_guard_sweep_attribution.py::SourceReaders::test_a_calling_test_beside_them_is_the_only_witness"
+  },
+  {
+   "name": "W29.4-DK11 linecache verdeckt das zweite Lesen",
+   "datei": "tools/guard_sweep_runner.py",
+   "alt": "        linecache.clearcache()                          # a cached text would hide the next read\n",
+   "neu": "",
+   "test": "tests/test_w29_guard_sweep_attribution.py::SourceReaders::test_text_tests_alone_kill_nothing"
+  },
+  {
+   "name": "W29.4-DK12 Lesen ausserhalb eines Tests geht verloren",
+   "datei": "tools/guard_sweep_runner.py",
+   "alt": "            self.modules.update(m for m, _ in stack if m.startswith('tests.'))\n",
+   "neu": "            pass\n",
+   "test": "tests/test_w29_guard_sweep_attribution.py::SourceReaders::test_text_tests_alone_kill_nothing"
+  },
+  {
+   "name": "W29.4-DK13 fehlerhaftes reads_source gilt als Beleg",
+   "datei": "tools/guard_sweep.py",
+   "alt": "                or type(ev.get('reads_source', False)) is not bool \\\n",
+   "neu": "",
+   "test": "tests/test_w29_guard_sweep_attribution.py::Attribution::test_a_malformed_source_flag_is_no_evidence"
+  },
+  {
+   "name": "W29.4-DK14 Quelltexttest nicht mehr gelistet",
+   "datei": "tools/guard_sweep.py",
+   "alt": "    'tests.test_w25_principal_matrix.SquatterW252.test_python_client_checks_the_label_before_writing',\n",
+   "neu": "",
+   "test": "tests/test_w29_guard_sweep_attribution.py::Attribution::test_source_text_tests_are_no_kill"
+  },
+  {
+   "name": "W29.4-DK15 Kuerzung nicht gekennzeichnet",
+   "datei": "tools/guard_sweep.py",
+   "alt": "        'reason_truncated': len(reason) > BRIEF_REASON,",
+   "neu": "        'reason_truncated': False,",
+   "test": "tests/test_w29_guard_sweep_attribution.py::EvidenceEntry::test_truncation_is_marked_exactly_when_the_fingerprint_cannot_be_recomputed"
+  },
+  {
+   "name": "W29.4-DK16 nur eine Namensform des Import-Laders erkannt",
+   "datei": "tools/guard_sweep_runner.py",
+   "alt": "    _LOADER = ('_frozen_importlib_external', 'importlib._bootstrap_external')\n",
+   "neu": "    _LOADER = ('importlib._bootstrap_external',)\n",
+   "test": "tests/test_w29_guard_sweep_attribution.py::SourceReaders::test_an_import_is_no_read_under_either_name_of_the_loader"
+  },
+  {
+   "name": "W29.4-DK17 Client lehnt nur ab, wenn er ohnehin schweigt",
+   "datei": "udx_ref/windows_pipe.py",
+   "alt": "            reason, err, label = _verify_pipe_label(api, h, own_rid)\n            if reason is not None:\n",
+   "neu": "            reason, err, label = _verify_pipe_label(api, h, own_rid)\n            if reason is not None and not send:\n",
+   "test": "tests/test_w29_4_pipe_label_decision.py::ClientEffect::test_a_refused_pipe_receives_no_byte_from_a_sending_client"
+  },
+  {
+   "name": "W29.4-DK18 Client schreibt vor der Ablehnung und meldet sent=False",
+   "datei": "udx_ref/windows_pipe.py",
+   "alt": "            reason, err, label = _verify_pipe_label(api, h, own_rid)\n            if reason is not None:\n",
+   "neu": "            reason, err, label = _verify_pipe_label(api, h, own_rid)\n            if send:\n                _overlapped_io(api, h, lambda ov: api.WriteFile(h, b'\\x55', 1, None, ov), time.monotonic() + budget)\n            if reason is not None:\n",
+   "test": "tests/test_w29_4_pipe_label_decision.py::ClientEffect::test_a_refused_pipe_receives_no_byte_from_a_sending_client"
+  },
+  {
+   "name": "W29.4-DK19 sendender Client lehnt jede Pipe ab",
+   "datei": "udx_ref/windows_pipe.py",
+   "alt": "            reason, err, label = _verify_pipe_label(api, h, own_rid)\n            if reason is not None:\n",
+   "neu": "            reason, err, label = _verify_pipe_label(api, h, own_rid)\n            if reason is not None or send:\n",
+   "test": "tests/test_w29_4_pipe_label_decision.py::ClientEffect::test_the_same_sending_client_writes_to_a_medium_pipe"
+  }
+ ]
+}

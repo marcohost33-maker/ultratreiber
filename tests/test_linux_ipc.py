@@ -11,20 +11,34 @@ import time
 import unittest
 import uuid
 
-from udx_ref.core import MAX_MESSAGE_BYTES, VERSION
+from tests._outcome import accepted, refused
+from udx_ref.core import MAX_MESSAGE_BYTES, Refusal, VERSION
 from udx_ref.linux_ipc import request_on_socket, supported, HEADER
+
+def _reap_child(proc):
+    """Reap even an already-exited child so PIPE handles always close."""
+    if proc.poll() is None:
+        proc.terminate()
+    try:
+        proc.communicate(timeout=3)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.communicate()
+
 
 @unittest.skipUnless(supported() and hasattr(os, 'geteuid') and os.geteuid()!=0,
                      'Linux non-root kernel-credential lane unavailable')
 class LinuxIPC(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='udx-test-')
+        self.addCleanup(self.temp.cleanup)
         self.runtime = Path(self.temp.name)
         os.chmod(self.runtime, 0o700)
         self.sock = self.runtime/'udx.sock'
         self.proc = subprocess.Popen([sys.executable, '-m', 'udx_ref.linux_ipc',
                                        '--runtime-dir', str(self.runtime), '--max-connections', '25'],
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(_reap_child, self.proc)
         for _ in range(500):
             if self.sock.exists():
                 break
@@ -34,13 +48,6 @@ class LinuxIPC(unittest.TestCase):
             time.sleep(0.01)
         self.assertTrue(self.sock.exists(), 'socket did not appear')
         self.assertEqual(self.sock.stat().st_mode & 0o777, 0o600)
-    def tearDown(self):
-        self.proc.terminate()
-        try:
-            self.proc.communicate(timeout=3)
-        except subprocess.TimeoutExpired:
-            self.proc.kill(); self.proc.communicate()
-        self.temp.cleanup()
     def wire(self, cap='object.metadata.read', params=None, **other):
         obj={'version':VERSION, 'request_id':str(uuid.uuid4()),
              'capability':cap, 'params':{'object_id':'sample-1'} if params is None else params}
@@ -146,18 +153,19 @@ class StartupSecurity(unittest.TestCase):
                     time.sleep(0.01)
                 self.assertTrue(sock.exists())
                 obj = {'version':VERSION,'request_id':str(uuid.uuid4()),'capability':'device.capabilities.list','params':{}}
-                self.assertEqual(request_on_socket(sock,json.dumps(obj).encode())['code'],'OK')
+                with accepted(self,Refusal,PermissionError,ValueError,TimeoutError):
+                    reply=request_on_socket(sock,json.dumps(obj).encode())
+                self.assertEqual(reply['code'],'OK')
                 out,err=proc.communicate(timeout=3)
                 self.assertEqual(proc.returncode,0,err.decode())
                 self.assertFalse(os.path.lexists(sock))
             finally:
-                if proc.poll() is None:
-                    proc.terminate();proc.communicate(timeout=3)
+                _reap_child(proc)
 
     def test_refuses_existing_socket_path(self):
         from udx_ref.linux_ipc import serve_forever
         with tempfile.TemporaryDirectory() as folder:
             os.chmod(folder,0o700)
             path=Path(folder)/'udx.sock'; path.write_text('do not overwrite')
-            with self.assertRaises(FileExistsError):serve_forever(folder, max_connections=1)
+            with refused(self,FileExistsError):serve_forever(folder, max_connections=1)
             self.assertEqual(path.read_text(),'do not overwrite')

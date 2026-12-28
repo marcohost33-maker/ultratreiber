@@ -19,6 +19,7 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
+from tests._outcome import accepted, outcome, refused
 from udx_ref import delivery_receipts as dr
 from udx_ref.core import VERSION, Broker, FixtureAdapter, ObjectMetadata, Policy, Refusal
 from udx_ref.delivery_receipts import ReceiptError, ReceiptJournal
@@ -62,7 +63,7 @@ def raw(obj):
 
 class AckCodec(unittest.TestCase):
     def code(self, fn, *args, **kw):
-        with self.assertRaises(ReceiptError) as cm:
+        with refused(self, ReceiptError, depth=1) as cm:
             fn(*args, **kw)
         return cm.exception.code
 
@@ -110,12 +111,12 @@ class AckCodec(unittest.TestCase):
         self.assertTrue(dr._canonical_uuid(RID))
         self.assertFalse(dr._canonical_uuid(None))
         self.assertFalse(dr._canonical_uuid(RID + '0'))
-        self.assertFalse(dr._canonical_uuid('g' * 8 + RID[8:]))       # 36 chars, not hex: ValueError path
+        self.assertIs(outcome(dr._canonical_uuid, 'g' * 8 + RID[8:]), False)   # 36 chars, not hex: ValueError path
         self.assertFalse(dr._canonical_uuid(RID.upper()))
 
     def test_receipt_codec(self):
         wire = dr.encode_receipt(RID, 'DELIVERED')
-        self.assertEqual(dr.decode_receipt(wire, expected_request_id=RID, verdict='ACCEPTED'), 'DELIVERED')
+        self.assertEqual(outcome(dr.decode_receipt, wire, expected_request_id=RID, verdict='ACCEPTED'), 'DELIVERED')
         rej = dr.encode_receipt(RID, 'CLIENT_REJECTED')
         self.assertEqual(dr.decode_receipt(rej, expected_request_id=RID, verdict='REJECTED'), 'CLIENT_REJECTED')
         self.assertEqual(self.code(dr.encode_receipt, 'nope', 'DELIVERED'), 'INVALID_RECEIPT')
@@ -141,7 +142,7 @@ class Journal(unittest.TestCase):
         self.addCleanup(self.j.close)
 
     def code(self, fn, *args, **kw):
-        with self.assertRaises(ReceiptError) as cm:
+        with refused(self, ReceiptError, depth=1) as cm:
             fn(*args, **kw)
         return cm.exception.code
 
@@ -306,7 +307,9 @@ class Journal(unittest.TestCase):
         self.j.reserve(SUBJECT, open_)
         cut = self.clock.now + 1
         self.flow(new); self.j.acknowledge(SUBJECT, new, ack_obj(request_id=new))
-        self.assertEqual(self.j.prune(cut), 1)
+        with accepted(self, ReceiptError):
+            removed = self.j.prune(cut)
+        self.assertEqual(removed, 1)
         self.assertIsNone(self.j.state(SUBJECT, old))
         self.assertEqual(self.j.state(SUBJECT, open_)[0], 'RESERVED')
         self.assertEqual(self.j.state(SUBJECT, new)[0], 'DELIVERED')
@@ -403,12 +406,15 @@ class AckedLaneSocketpair(unittest.TestCase):
         out = {}
 
         def target():
+            # outcome(): an exception in this thread must reach the comparison in the test;
+            # otherwise the only symptom is a missing 'state' (KeyError, not a comparison).
+            serve = self.ipc.serve_connection_acked
             with server:
                 if ack_deadline is None:
-                    out['state'] = self.ipc.serve_connection_acked(server, self.broker, self.journal)
+                    out['state'] = outcome(serve, server, self.broker, self.journal)
                 else:
                     with mock.patch.object(self.ipc, 'ACK_DEADLINE_S', ack_deadline):
-                        out['state'] = self.ipc.serve_connection_acked(server, self.broker, self.journal)
+                        out['state'] = outcome(serve, server, self.broker, self.journal)
         t = threading.Thread(target=target)
         t.start()
         with client:
@@ -644,13 +650,14 @@ class AckedLaneEndToEnd(unittest.TestCase):
         from udx_ref.linux_ipc import request_on_socket_acked
         self.start()
         wire = request()
-        result, receipt = request_on_socket_acked(self.sock, wire)
-        self.assertEqual((result['code'], receipt), ('OK', 'DELIVERED'))
+
+        def exchange():
+            result, receipt = request_on_socket_acked(self.sock, wire)
+            return result['code'], receipt
+        self.assertEqual(outcome(exchange), ('OK', 'DELIVERED'))
         self.stop()
         self.start()
-        result, receipt = request_on_socket_acked(self.sock, wire)
-        self.assertEqual(result['code'], 'REPLAY_REJECTED')
-        self.assertEqual(receipt, 'NOT_CONFIRMED')                       # replay is never journaled twice
+        self.assertEqual(outcome(exchange), ('REPLAY_REJECTED', 'NOT_CONFIRMED'))   # never journaled twice
         self.stop()
         with ReceiptJournal(self.db) as j:
             self.assertEqual(j.state(f'uid:{os.geteuid()}', json.loads(wire)['request_id']), ('DELIVERED', None))
@@ -671,15 +678,18 @@ class AckedLaneEndToEnd(unittest.TestCase):
     def test_request_without_id_is_not_journaled(self):
         from udx_ref.linux_ipc import request_on_socket_acked
         self.start()
-        result, receipt = request_on_socket_acked(self.sock, b'{"version":"udx/0.1"}')
-        self.assertEqual((result['code'], receipt), ('INVALID_ENVELOPE', 'NOT_JOURNALED'))
+
+        def exchange():
+            result, receipt = request_on_socket_acked(self.sock, b'{"version":"udx/0.1"}')
+            return result['code'], receipt
+        self.assertEqual(outcome(exchange), ('INVALID_ENVELOPE', 'NOT_JOURNALED'))
 
     def test_rejected_response_is_acknowledged_then_raised(self):
         from udx_ref import linux_ipc
         self.start()
         wire = request()
         with mock.patch.object(linux_ipc, 'decode_response', side_effect=Refusal('INVALID_RESPONSE_DATA')):
-            with self.assertRaises(Refusal) as cm:
+            with refused(self, Refusal) as cm:
                 linux_ipc.request_on_socket_acked(self.sock, wire)
         self.assertEqual(cm.exception.code, 'INVALID_RESPONSE_DATA')
         self.stop()
@@ -710,9 +720,9 @@ class AckedLaneEndToEnd(unittest.TestCase):
 
     def test_client_refuses_bad_input_and_oversized_frames(self):
         from udx_ref import linux_ipc
-        with self.assertRaises(ValueError):
+        with refused(self, ValueError, 'request too large or wrong type'):
             linux_ipc.request_on_socket_acked(self.sock, 'not bytes')
-        with self.assertRaises(ValueError):
+        with refused(self, ValueError, 'request too large or wrong type'):
             linux_ipc.request_on_socket_acked(self.sock, b'x' * 5000)
         self.start()
         with mock.patch.object(linux_ipc, 'MAX_RESPONSE_BYTES', 10):
@@ -802,7 +812,7 @@ class ClientReceiptChecks(unittest.TestCase):
         path = self.serve(lambda conn: conn.recv(1))
         other = linux_ipc.PeerIdentity(f'uid:{os.geteuid() + 1}', True)
         with mock.patch.object(linux_ipc, 'peer_identity', return_value=other):
-            with self.assertRaises(PermissionError):
+            with refused(self, PermissionError):
                 linux_ipc.request_on_socket_acked(path, request())
 
     def test_matching_receipt_is_delivered(self):

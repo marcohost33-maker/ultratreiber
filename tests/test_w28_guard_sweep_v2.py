@@ -109,30 +109,9 @@ class InventoryForms(unittest.TestCase):
         self.assertGreaterEqual(forms.get('handler', 0), 18)
 
 
-IMPORT_FAIL = '''======================================================================
-ERROR: test_m (unittest.loader._FailedTest.test_m)
-----------------------------------------------------------------------
-ImportError: Failed to import test module: test_m
-----------------------------------------------------------------------
-Ran 1 test in 0.000s
-
-FAILED (errors=1)
-'''
-SETUP_FAIL = '''ERROR: setUpClass (tests.test_m.T)
-----------------------------------------------------------------------
-Ran 0 tests in 0.001s
-
-FAILED (errors=1)
-'''
-IN_TEST = '''ERROR: test_a (tests.test_m.T.test_a)
-----------------------------------------------------------------------
-TypeError: boom
-ERROR: setUpClass (tests.test_m.U)
-----------------------------------------------------------------------
-Ran 2 tests in 0.001s
-
-FAILED (errors=2)
-'''
+# W29.1: the text fixtures of the kill attribution (import failure, setUpClass,
+# error in a test method, subtest parameters) moved to tests/test_w29_1_kill_identity.py,
+# where they run through the real structured runner instead of a hand-written log.
 
 
 class SideEffectsArePreserved(unittest.TestCase):
@@ -172,33 +151,15 @@ def reply(raw, sock):
                 self.assertEqual(Sock.sent, [b'ok'])        # the send happened in both mutants
 
 
-class KillAttribution(unittest.TestCase):
-    def test_structural_errors_are_not_kills(self):
-        for name, output in (('import', IMPORT_FAIL), ('setUpClass', SETUP_FAIL)):
-            with self.subTest(name):
-                self.assertEqual(gs.classify(1, output), 'FAIL_STRUCTURAL')
-                self.assertEqual(gs.decide('PASS', gs.classify(1, output)), 'STRUCTURAL')
-
-    def test_an_error_inside_a_test_method_is_a_kill(self):
-        self.assertEqual(gs.classify(1, IN_TEST), 'FAIL_ERROR_IN_TEST')
-        self.assertEqual(gs.failing_tests(IN_TEST), [('ERROR', 'tests.test_m.T.test_a', False),
-                                                     ('ERROR', 'tests.test_m.U', True)])
-
-    def test_subtest_parameters_are_not_part_of_the_test_id(self):
-        out = "FAIL: test_v (tests.test_m.T.test_v) (vector='b (1)')\n----\nFAILED (failures=1)\n"
-        self.assertEqual(gs.failing_tests(out), [('FAIL', 'tests.test_m.T.test_v', False)])
-
-    def test_a_failure_is_an_assertion_kill_whatever_else_happened(self):
-        self.assertEqual(gs.classify(1, IMPORT_FAIL.replace('errors=1', 'failures=1, errors=1')),
-                         'FAIL_ASSERTION')
-
-
 class RatchetInput(unittest.TestCase):
     def test_survived_structural_and_unreliable_all_need_a_pin(self):
         cases = [{'kind': 'ADMIT', 'key': k, 'verdict': v} for k, v in
                  (('a', 'SURVIVED'), ('b', 'STRUCTURAL'), ('c', 'UNRELIABLE'), ('d', 'KILLED'),
-                  ('e', 'TIMEOUT'), ('f', 'BASELINE_RED'))]
-        self.assertEqual(gs.not_killed(cases), {'ADMIT a', 'ADMIT b', 'ADMIT c'})
+                  ('e', 'TIMEOUT'), ('f', 'BASELINE_RED'), ('g', 'ERROR_IN_TEST'), ('h', 'UNVERIFIED'),
+                  ('i', 'UNCONFIRMED'))]
+        # W29.1: ERROR_IN_TEST, UNVERIFIED and UNCONFIRMED are non-kills that need a pin too
+        self.assertEqual(gs.not_killed(cases), {'ADMIT a', 'ADMIT b', 'ADMIT c', 'ADMIT g', 'ADMIT h',
+                                                'ADMIT i'})
 
 
 class WitnessedBaseline(unittest.TestCase):
@@ -357,7 +318,8 @@ class W281EndToEnd(unittest.TestCase):
             result = gs.sweep(['udx_ref/m.py'], 1, 60.0, repo=repo,
                               copy_tree=lambda dest: shutil.copytree(repo, dest, dirs_exist_ok=True))
         got = {c['kind']: c['verdict'] for c in result['cases']}
-        self.assertEqual(got, {'ADMIT': 'SURVIVED', 'REFUSE': 'KILLED'})
+        # W29.1: the positive control raises E under REFUSE: an error, not an assertion
+        self.assertEqual(got, {'ADMIT': 'SURVIVED', 'REFUSE': 'ERROR_IN_TEST'})
 
     def test_a_kill_that_does_not_reproduce_is_unreliable(self):
         with tempfile.TemporaryDirectory(prefix='udx_gs4_') as tmp:
@@ -388,16 +350,21 @@ class EndToEnd(unittest.TestCase):
         by_key = {(c['kind'], c['key'].split('|')[1]): c for c in result['cases']}
         self.assertEqual(by_key[('ADMIT', '<module>')]['verdict'], 'SURVIVED')
         self.assertEqual(by_key[('REFUSE', '<module>')]['verdict'], 'STRUCTURAL')
-        self.assertEqual(by_key[('UNTYPED', 'parse')]['verdict'], 'KILLED')
-        self.assertEqual(by_key[('UNTYPED', 'parse')]['kill_mode'], 'ERROR_IN_TEST')
-        self.assertEqual(by_key[('UNTYPED', 'parse')]['failing'], ['tests.test_m.T.test_typed'])
+        # W29.1: assertRaises(E) lets the escaping ValueError through as an ERROR of
+        # the test: the handler's own type escaped (review aid), but no assertion
+        # witnessed it, so it is ERROR_IN_TEST and needs a pin, never a kill.
+        untyped = by_key[('UNTYPED', 'parse')]
+        self.assertEqual(untyped['verdict'], 'ERROR_IN_TEST')
+        self.assertNotIn('kill_mode', untyped)
+        self.assertEqual(untyped['failing'], ['tests.test_m.T.test_typed'])
+        self.assertEqual((untyped['error_matches_guard'], untyped['error_replay']), (True, 'REPRODUCED'))
+        self.assertEqual(untyped['errors'][0]['exc_type'], 'builtins.ValueError')
         # assertRaises(Exception) also accepts the untyped ValueError: survivor.
         self.assertEqual(by_key[('UNTYPED', 'parse_loose')]['verdict'], 'SURVIVED')
         self.assertEqual(by_key[('ADMIT', 'small')]['kill_mode'], 'ASSERTION')
         self.assertEqual(by_key[('REFUSE', 'small')]['kill_mode'], 'ASSERTION')
         self.assertEqual(result['mutants_by_form'], {'handler': 2, 'raise': 2, 'return': 2})
-        self.assertEqual(result['kill_modes'], {'ADMIT ASSERTION': 1, 'REFUSE ASSERTION': 1,
-                                                'UNTYPED ERROR_IN_TEST': 1})
+        self.assertEqual(result['kill_modes'], {'ADMIT ASSERTION': 1, 'REFUSE ASSERTION': 1})
 
 
 if __name__ == '__main__':

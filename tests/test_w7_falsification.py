@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from uuid import uuid4
+from tests._outcome import accepted, outcome, refused
 from udx_ref.preview_gate import PreviewGate, PreviewProposal, GateError
 from udx_ref.perception import TileChangeTracker
 
@@ -29,10 +30,12 @@ class GateW7(unittest.TestCase):
                 self.assertFalse(self.g.check_and_consume(g,replace(self.p,**{field:bad})).accepted)
                 self.assertTrue(self.g.check_and_consume(g,replace(self.p,request_id=str(uuid4()))).accepted)
     def test_clock_rollback_denies_and_clears_all(self):
-        grant=self.grant();self.t.now=99.
-        self.assertEqual(self.g.check_and_consume(grant,self.p).code,'CLOCK_ANOMALY')
+        with accepted(self,GateError):grant=self.grant()
+        self.t.now=99.
+        consume=lambda:self.g.check_and_consume(grant,self.p).code
+        self.assertEqual(outcome(consume),'CLOCK_ANOMALY')
         self.assertEqual(self.g.grant_count,0)
-        self.assertEqual(self.g.check_and_consume(grant,self.p).code,'NO_ACTIVE_GRANT')
+        self.assertEqual(outcome(consume),'NO_ACTIVE_GRANT')
     def test_nonfinite_clock_denies(self):
         key=self.grant();self.t.now=float('nan')
         self.assertEqual(self.g.check_and_consume(key,self.p).code,'CLOCK_ANOMALY')
@@ -55,13 +58,14 @@ class PerceptionW7(unittest.TestCase):
             self.assertEqual(result.state,'LOW_CHANGE')
             self.assertEqual(result.stable_observations,0)
     def test_reset_rotates_digest_key(self):
-        t=TileChangeTracker(tile_edge=8)
+        with accepted(self,ValueError):t=TileChangeTracker(tile_edge=8)
+        inspect=lambda:t.inspect(bytes(8*8),width=8,height=8,channels=1).state
         key=t._key
-        t.inspect(bytes(8*8),width=8,height=8,channels=1)
+        self.assertEqual(outcome(inspect),'BASELINE_REQUIRED')
         before=t._hashes
         t.reset()
         self.assertNotEqual(key,t._key)
-        self.assertEqual(t.inspect(bytes(8*8),width=8,height=8,channels=1).state,'BASELINE_REQUIRED')
+        self.assertEqual(outcome(inspect),'BASELINE_REQUIRED')
         self.assertNotEqual(before,t._hashes)
     def test_same_input_same_instance_consistent(self):
         t=TileChangeTracker(tile_edge=8)
@@ -134,6 +138,6 @@ class SealedSnapshotW7(unittest.TestCase):
             results=list(pool.map(lambda _:s.read(),range(50)))
         self.assertTrue(all(x==b'approved-source' for x in results))
         s.close()
-        with self.assertRaises(ReadGuardError):s.read()
+        with refused(self,ReadGuardError,'^CLOSED$'):s.read()
 
 if __name__=='__main__':unittest.main()

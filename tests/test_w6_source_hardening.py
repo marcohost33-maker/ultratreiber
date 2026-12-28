@@ -5,6 +5,7 @@ import random
 import unittest
 from dataclasses import replace
 from uuid import uuid4
+from tests._outcome import outcome, refused
 from udx_ref.preview_gate import PreviewGate, PreviewProposal, GateError, MAX_EVENTS, MAX_GRANTS
 from udx_ref.perception import TileChangeTracker, MAX_FRAME_BYTES
 from udx_ref.frame_lease import frame_lease, ReleasedFrame
@@ -63,7 +64,8 @@ class PreviewTests(unittest.TestCase):
         with self.assertRaises(GateError):self.issue()
         self.assertTrue(self.g.revoke(keys[0]));self.assertTrue(self.issue())
     def test_events_no_secret_and_bounded(self):
-        for _ in range(2*MAX_EVENTS):self.g.check_and_consume('malformed',self.base)
+        codes={outcome(lambda:self.g.check_and_consume('malformed',self.base).code) for _ in range(2*MAX_EVENTS)}
+        self.assertEqual(codes,{'INVALID_GRANT'})
         self.assertEqual(self.g.event_count,MAX_EVENTS)
         self.assertNotIn('test-app',repr(self.g._events))
         self.assertNotIn('display-1',repr(self.g._events))
@@ -114,7 +116,12 @@ class LeaseTests(unittest.TestCase):
         counts={'acquire':0,'release':0}
         def acquire():counts['acquire']+=1;return 'dummy-frame'
         def release():counts['release']+=1
-        with frame_lease(acquire,release) as lease:self.assertEqual(lease.handle,'dummy-frame')
+        with frame_lease(acquire,release) as lease:
+            try:
+                observed = lease.handle
+            except ReleasedFrame:
+                self.fail("live frame incorrectly refused before release")
+            self.assertEqual(observed, 'dummy-frame')
         self.assertEqual(counts,{'acquire':1,'release':1})
         with self.assertRaises(ReleasedFrame):_=lease.handle
     def test_release_on_exception(self):
@@ -143,7 +150,7 @@ class FdReadTests(unittest.TestCase):
             with ApprovedFdReader(fd,expected_uid=os.geteuid()) as reader:
                 self.assertEqual(reader.read(),b'approved-test-bytes')
                 self.assertEqual(reader.read(),b'approved-test-bytes')
-            with self.assertRaises(ReadGuardError):reader.read()
+            with refused(self,ReadGuardError,'^CLOSED$'):reader.read()
         finally:os.close(fd)
     def test_reject_write_access(self):
         fd=os.open(self.p,os.O_RDWR)
@@ -156,7 +163,7 @@ class FdReadTests(unittest.TestCase):
             with self.assertRaises(ReadGuardError):ApprovedFdReader(fd)
         finally:os.close(fd)
     def test_reject_path_string(self):
-        with self.assertRaises(ReadGuardError):ApprovedFdReader(self.p)
+        with refused(self,ReadGuardError,'^INVALID_FD$'):ApprovedFdReader(self.p)
     def test_reject_owner_mismatch(self):
         fd=os.open(self.p,os.O_RDONLY)
         try:

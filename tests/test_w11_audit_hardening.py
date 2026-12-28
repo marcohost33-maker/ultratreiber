@@ -6,6 +6,7 @@ import tempfile
 import threading
 import unittest
 import uuid
+from tests._outcome import refused
 from udx_ref.portal_request import PortalRequest,PortalFlowError
 from udx_ref.durable_grants import DurableGrantStore,GrantDenied
 
@@ -45,7 +46,7 @@ class PortalClockFalsification(unittest.TestCase):
         self.assertEqual(self.response(p),'file:///tmp/selected')
     def test_clock_exception_denied(self):
         def bad(): raise RuntimeError('bad')
-        with self.assertRaisesRegex(PortalFlowError,'CLOCK_FAILED'):
+        with refused(self,PortalFlowError,'CLOCK_FAILED'):
             PortalRequest(caller_unique=':1.22',portal_owner_unique=':1.23',clock=bad)
 
 @unittest.skipUnless(os.name == 'posix' and hasattr(os, 'getuid'),

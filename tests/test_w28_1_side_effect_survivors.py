@@ -21,6 +21,7 @@ import uuid
 from udx_ref import credentialed_handoff, fd_handoff
 from udx_ref.core import VERSION, Refusal, decode_response
 from udx_ref.sealed_snapshot import sealing_available
+from tests._outcome import refused
 
 RID = '00000000-0000-4000-8000-00000000000a'
 
@@ -37,7 +38,7 @@ class ResponseRequestIdIsCanonical(unittest.TestCase):
         for bad in (RID.upper(), '{' + RID + '}', 'urn:uuid:' + RID, RID.replace('-', '')):
             with self.subTest(bad=bad):
                 self.assertNotEqual(str(uuid.UUID(bad)), bad)                   # parseable, not canonical
-                with self.assertRaisesRegex(Refusal, '^INVALID_RESPONSE$'):
+                with refused(self, Refusal, '^INVALID_RESPONSE$'):
                     decode_response(_response(bad))
 
 
